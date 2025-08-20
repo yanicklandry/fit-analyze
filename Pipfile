@@ -12,10 +12,12 @@ python-dateutil = "*"
 requests = "*"
 beautifulsoup4 = "*"
 selenium = "*"
-google-api-python-client = "*"
 schedule = "*"
 garminconnect = "*"
 python-dotenv = "*"
+google-api-python-client = "*"
+google-auth = "*"
+google-auth-oauthlib = "*"
 
 [dev-packages]
 

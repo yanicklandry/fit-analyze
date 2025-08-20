@@ -64,6 +64,12 @@ pipenv run python update_data.py --source garmin --fill-gaps --days 365
 # Force refresh all data (ignores cache)
 pipenv run python update_data.py --source garmin --days 30 --force
 
+# Update FitNotes data (guided manual export + auto-download)
+pipenv run python update_data.py --source fitnotes
+
+# Update FitNotes data (auto mode - no prompts)
+pipenv run python update_data.py --source fitnotes --auto
+
 # Check cache status
 pipenv run python update_data.py --info
 
@@ -120,6 +126,11 @@ GARMIN_PASSWORD=your_garmin_password
    - Smart caching: only fetches missing days and recent data
    - Older data is preserved (won't change)
    - Today + yesterday always refreshed (data can update)
+
+2. **Update FitNotes data**: `python update_data.py --source fitnotes`
+   - Guided export process from phone app
+   - Auto-downloads latest file from Google Drive
+   - Keeps only the most recent export file
 
 ### Weekly Deep Dive
 1. **Extended data sync**: `python update_data.py --source garmin --days 30`

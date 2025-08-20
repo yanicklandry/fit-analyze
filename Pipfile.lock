@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "ab18b3a7e89c57e771f677b70d5501cde46abe4678a0f80a0635b636eb78262f"
+            "sha256": "e054b8f41e3252210a1f057976b35b04b620b3976fb247140df4586dc0cfb223"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -331,6 +331,7 @@
                 "sha256:1370d4593e86213563547f97a92752fc658456fe4514c809544f330fed45a7ca",
                 "sha256:500c3a29adedeb36ea9cf24b8d10858e152f2412e3ca37829b3fa18e33d63b77"
             ],
+            "index": "pypi",
             "markers": "python_version >= '3.7'",
             "version": "==2.40.3"
         },
@@ -340,6 +341,15 @@
                 "sha256:b65a0a2123300dd71281a7bf6e64d65a0759287df52729bdd1ae2e47dc311a3d"
             ],
             "version": "==0.2.0"
+        },
+        "google-auth-oauthlib": {
+            "hashes": [
+                "sha256:11046fb8d3348b296302dd939ace8af0a724042e8029c1b872d87fabc9f41684",
+                "sha256:fd619506f4b3908b5df17b65f39ca8d66ea56986e5472eb5978fd8f3786f00a2"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.6'",
+            "version": "==1.2.2"
         },
         "googleapis-common-protos": {
             "hashes": [

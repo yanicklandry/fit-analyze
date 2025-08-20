@@ -21,6 +21,18 @@ try:
 except ImportError:
     GARMIN_AVAILABLE = False
 
+try:
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import Flow
+    from google.auth.transport.requests import Request
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaIoBaseDownload
+    import pickle
+    import io
+    GOOGLE_DRIVE_AVAILABLE = True
+except ImportError:
+    GOOGLE_DRIVE_AVAILABLE = False
+
 
 class DataUpdater:
     """Handles fetching and caching data from various sources"""
@@ -28,9 +40,11 @@ class DataUpdater:
     def __init__(self, data_dir: str = "data"):
         self.data_dir = data_dir
         self.garmin_cache_dir = f"{data_dir}/garmin"
+        self.fitnotes_dir = f"{data_dir}/FitNotes"
         
         # Ensure cache directories exist
         os.makedirs(self.garmin_cache_dir, exist_ok=True)
+        os.makedirs(self.fitnotes_dir, exist_ok=True)
         
     def update_garmin_data(self, days_back: int = 7, force_update: bool = False, fill_gaps: bool = False):
         """Update Garmin data, only fetching missing or recent days"""
@@ -197,6 +211,224 @@ class DataUpdater:
         except Exception as e:
             print(f"❌ Error updating Garmin data: {str(e)}")
             
+    def update_fitnotes_data(self, manual_mode: bool = True):
+        """Update FitNotes data from Google Drive export"""
+        print("💪 Updating FitNotes data...")
+        
+        if manual_mode:
+            return self._update_fitnotes_manual()
+        else:
+            return self._update_fitnotes_auto()
+            
+    def _update_fitnotes_manual(self):
+        """Manual FitNotes update with user guidance"""
+        print("📱 FitNotes Manual Export Process:")
+        print("-" * 40)
+        print("1. Open FitNotes app on your phone")
+        print("2. Go to: Settings > Data > Spreadsheet Export")
+        print("3. Tap 'Share Export'")
+        print("4. Choose 'Google Drive'")
+        print("5. Save to folder 'FitNotes backup'")
+        print()
+        
+        input("Press Enter after you've completed the export...")
+        
+        print("📁 Manual Download Instructions:")
+        print("-" * 40)
+        print("1. Open: https://drive.google.com/drive/folders/1RIkQIgtCYLifxfgmB0S9fJPhK7hHKs9m")
+        print("2. Find the latest FitNotes_Export_*.csv file")
+        print("3. Right-click → Download")
+        print(f"4. Move the downloaded file to: {self.fitnotes_dir}/")
+        print()
+        
+        input("Press Enter after you've downloaded the file...")
+        
+        # Check if file was downloaded
+        fitnotes_files = [f for f in os.listdir(self.fitnotes_dir) if f.startswith('FitNotes_Export_')] if os.path.exists(self.fitnotes_dir) else []
+        
+        if fitnotes_files:
+            latest_file = sorted(fitnotes_files)[-1]
+            print(f"✅ Found FitNotes file: {latest_file}")
+            
+            # Clean up old files
+            old_files = [f for f in fitnotes_files if f != latest_file]
+            for old_file in old_files:
+                old_path = f"{self.fitnotes_dir}/{old_file}"
+                os.remove(old_path)
+                print(f"🗑️  Removed old file: {old_file}")
+                
+            return True
+        else:
+            print("❌ No FitNotes files found. Please check the file location.")
+            print(f"📁 Expected location: {self.fitnotes_dir}/")
+            return False
+            
+        
+    def _update_fitnotes_auto(self):
+        """Automatic FitNotes update from Google Drive"""
+        if not GOOGLE_DRIVE_AVAILABLE:
+            print("❌ Google Drive API not available for automatic mode.")
+            print("💡 Install with: pipenv install google-api-python-client google-auth google-auth-oauthlib")
+            return False
+            
+        print("📁 Checking Google Drive for latest FitNotes export...")
+        return self._download_from_google_drive()
+        
+    def _download_from_google_drive(self):
+        """Download latest FitNotes file from Google Drive"""
+        try:
+            # Get Google Drive service
+            service = self._get_drive_service()
+            if not service:
+                return False
+                
+            # Get files from the FitNotes backup folder
+            folder_id = "1RIkQIgtCYLifxfgmB0S9fJPhK7hHKs9m"
+            
+            print("🔍 Searching for FitNotes exports...")
+            results = service.files().list(
+                q=f"'{folder_id}' in parents and name contains 'FitNotes_Export'",
+                orderBy='modifiedTime desc',
+                fields="files(id, name, modifiedTime)"
+            ).execute()
+            
+            files = results.get('files', [])
+            
+            if not files:
+                print("❌ No FitNotes export files found in Google Drive")
+                return False
+                
+            # Get the latest file
+            latest_file = files[0]
+            print(f"📥 Found latest export: {latest_file['name']}")
+            print(f"   Modified: {latest_file['modifiedTime']}")
+            
+            # Check if we already have this file
+            local_path = f"{self.fitnotes_dir}/{latest_file['name']}"
+            if os.path.exists(local_path):
+                print("✅ File already exists locally - no update needed")
+                return True
+                
+            # Download the file
+            print("💾 Downloading latest FitNotes export...")
+            request = service.files().get_media(fileId=latest_file['id'])
+            
+            with open(local_path, 'wb') as fh:
+                downloader = MediaIoBaseDownload(fh, request)
+                done = False
+                while done is False:
+                    status, done = downloader.next_chunk()
+                    if status:
+                        print(f"   Progress: {int(status.progress() * 100)}%")
+                        
+            print(f"✅ Downloaded: {latest_file['name']}")
+            print(f"📁 Saved to: {local_path}")
+            
+            # Remove old FitNotes files to keep directory clean
+            self._cleanup_old_fitnotes_files(latest_file['name'])
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error downloading from Google Drive: {str(e)}")
+            return False
+            
+    def _get_drive_service(self):
+        """Get authenticated Google Drive service"""
+        SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
+        creds = None
+        
+        # Load existing credentials
+        token_file = f"{self.data_dir}/.google_token.pickle"
+        if os.path.exists(token_file):
+            with open(token_file, 'rb') as token:
+                creds = pickle.load(token)
+                
+        # If credentials are invalid or don't exist, get new ones
+        if not creds or not creds.valid:
+            if creds and creds.expired and creds.refresh_token:
+                print("🔄 Refreshing Google Drive credentials...")
+                creds.refresh(Request())
+            else:
+                # Check for credentials in .env
+                client_id = os.getenv('GOOGLE_CLIENT_ID')
+                client_secret = os.getenv('GOOGLE_CLIENT_SECRET')
+                
+                if not client_id or not client_secret:
+                    print("❌ Google Drive credentials not found in .env file")
+                    print("💡 Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to your .env file")
+                    print("📖 See: https://developers.google.com/drive/api/quickstart/python")
+                    return None
+                    
+                print("🔐 Setting up Google Drive authentication...")
+                client_config = {
+                    "installed": {
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                        "token_uri": "https://oauth2.googleapis.com/token",
+                        "redirect_uris": ["http://localhost:8080/", "urn:ietf:wg:oauth:2.0:oob"]
+                    }
+                }
+                
+                try:
+                    flow = Flow.from_client_config(client_config, SCOPES)
+                    flow.redirect_uri = "http://localhost:8080/"
+                    
+                    auth_url, _ = flow.authorization_url(prompt='consent')
+                    
+                    print("🌐 Please visit this URL to authorize access:")
+                    print(auth_url)
+                    print()
+                    print("After authorizing, copy the FULL redirect URL from your browser")
+                    print("(It will look like: http://localhost:8080/?code=...)")
+                    redirect_response = input("Paste the full redirect URL here: ")
+                    
+                    # Extract code from redirect URL
+                    if "code=" in redirect_response:
+                        code = redirect_response.split("code=")[1].split("&")[0]
+                        flow.fetch_token(code=code)
+                    else:
+                        print("❌ Could not extract code from URL. Please try manual mode.")
+                        return None
+                        
+                except Exception as e:
+                    print(f"❌ OAuth flow failed: {str(e)}")
+                    print("💡 Trying alternative OAuth method...")
+                    
+                    # Fallback to manual code entry
+                    flow = Flow.from_client_config(client_config, SCOPES)
+                    flow.redirect_uri = "urn:ietf:wg:oauth:2.0:oob"
+                    
+                    auth_url, _ = flow.authorization_url(prompt='consent')
+                    print("🌐 Please visit this URL to authorize access:")
+                    print(auth_url)
+                    print()
+                    print("Copy the authorization code from the page and paste it here:")
+                    code = input("Authorization code: ")
+                    flow.fetch_token(code=code)
+                creds = flow.credentials
+                
+            # Save credentials for next time
+            with open(token_file, 'wb') as token:
+                pickle.dump(creds, token)
+                
+        return build('drive', 'v3', credentials=creds)
+        
+    def _cleanup_old_fitnotes_files(self, keep_file: str):
+        """Remove old FitNotes export files, keeping only the latest"""
+        try:
+            files = os.listdir(self.fitnotes_dir)
+            old_exports = [f for f in files if f.startswith('FitNotes_Export_') and f != keep_file]
+            
+            for old_file in old_exports:
+                old_path = f"{self.fitnotes_dir}/{old_file}"
+                os.remove(old_path)
+                print(f"🗑️  Removed old export: {old_file}")
+                
+        except Exception as e:
+            print(f"⚠️  Warning: Could not cleanup old files: {str(e)}")
+            
     def _load_existing_garmin_data(self) -> pd.DataFrame:
         """Load existing cached Garmin data"""
         cache_file = f"{self.garmin_cache_dir}/garmin_data.csv"
@@ -248,12 +480,24 @@ class DataUpdater:
         else:
             print("⌚ Garmin data: No cached data")
             
+        # FitNotes cache info
+        fitnotes_files = [f for f in os.listdir(self.fitnotes_dir) if f.startswith('FitNotes_Export_')] if os.path.exists(self.fitnotes_dir) else []
+        if fitnotes_files:
+            latest_file = sorted(fitnotes_files)[-1]
+            file_path = f"{self.fitnotes_dir}/{latest_file}"
+            file_stat = os.stat(file_path)
+            file_time = datetime.fromtimestamp(file_stat.st_mtime)
+            print(f"💪 FitNotes data: {latest_file}")
+            print(f"   Last modified: {file_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        else:
+            print("💪 FitNotes data: No export files found")
+            
         print()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Update fitness data from various sources")
-    parser.add_argument("--source", choices=["garmin", "all"], default="all", 
+    parser.add_argument("--source", choices=["garmin", "fitnotes", "all"], default="all", 
                        help="Data source to update")
     parser.add_argument("--days", type=int, default=7, 
                        help="Number of days to fetch (default: 7)")
@@ -261,6 +505,8 @@ def main():
                        help="Force update of all data, ignoring cache")
     parser.add_argument("--fill-gaps", action="store_true", 
                        help="Fill all missing dates in historical data (smart bulk update)")
+    parser.add_argument("--auto", action="store_true", 
+                       help="Automatic mode (skip manual prompts for FitNotes)")
     parser.add_argument("--info", action="store_true", 
                        help="Show cache information")
     
@@ -277,6 +523,9 @@ def main():
     
     if args.source in ["garmin", "all"]:
         updater.update_garmin_data(days_back=args.days, force_update=args.force, fill_gaps=args.fill_gaps)
+        
+    if args.source in ["fitnotes", "all"]:
+        updater.update_fitnotes_data(manual_mode=not args.auto)
         
     print("\n✅ Update complete!")
     print("💡 Run with --info to see cache status")
