@@ -4,22 +4,29 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a personal fitness data analysis tool designed to analyze fitness data from multiple sources (FitIndex weight scale, FitNotes workout app, Google Takeout fitness data) with built-in privacy protection. The tool provides health assessments and personalized fitness recommendations for a 43-year-old user focused on both health and attractiveness goals.
+This is a personal fitness data analysis tool designed to collect, store, and analyze fitness data from multiple sources with built-in privacy protection. The primary focus is on data collection and structured analysis rather than recommendations, with the goal of creating comprehensive datasets for LLM-based insights.
 
 ## Architecture
 
-The codebase follows a simple modular structure:
+The codebase follows a data-centric modular structure:
 
-- `main.py`: Entry point that orchestrates the analysis workflow and user interface
-- `src/data_processor.py`: Core functionality with two main classes:
-  - `PrivacyProtectedProcessor`: Handles data loading from multiple sources with privacy anonymization
-  - `FitnessAnalyzer`: Performs health analysis and generates personalized recommendations
+- `main.py`: Entry point for analysis and basic insights
+- `export_for_llm.py`: Creates unified CSV exports for LLM analysis
+- `update_data.py`: (Planned) Data collection and update workflows
+- `src/data_processor.py`: Core data processing with privacy protection
 
-### Data Sources
-- **FitIndex**: Weight and BMI measurements (`data/FitIndex/Measurement Data.csv`)
-- **FitNotes**: Workout history (`data/FitNotes/FitNotes_Export_*.csv`) 
-- **Google Fit**: Daily activity metrics from Google Takeout (`data/Takeout/Fit/Daily activity metrics/*.csv`)
-- **Garmin Connect**: Live step count and activity data via API (requires credentials)
+### Current Data Sources
+- **Weight/Body Composition**: FitIndex scale data (`data/FitIndex/Measurement Data.csv`)
+- **Workouts**: FitNotes app exports (`data/FitNotes/FitNotes_Export_*.csv`) 
+- **Activity**: Google Fit daily metrics (`data/Takeout/Fit/Daily activity metrics/*.csv`)
+- **Real-time Activity**: Garmin Connect API integration (steps, calories, heart rate)
+
+### Planned Data Sources (Priority Order)
+1. **Nutrition**: MyFitnessPal API (calories, macros, meal timing)
+2. **Body Composition**: Smart scale integration (body fat %, muscle mass)
+3. **Sleep**: Apple Health, Garmin, or Fitbit (duration, quality, REM)
+4. **Recovery**: HRV, stress levels, subjective wellness scores
+5. **Manual Measurements**: Waist, chest, arms (monthly tracking)
 
 ### Privacy Protection
 The system automatically:
@@ -43,15 +50,19 @@ This project uses pipenv for dependency management. Core dependencies include:
 # Install dependencies
 pipenv install
 
-# Run the analysis
+# Run basic analysis (for testing)
 pipenv run python main.py
 
-# Setup Garmin Connect integration (recommended)
+# Export data for LLM analysis (main workflow)
+pipenv run python export_for_llm.py --days 90 --output fitness_summary.csv
+
+# Setup Garmin Connect integration
 cp .env.example .env
 # Edit .env with your Garmin credentials
 
-# Alternative: Run with command line credentials
-pipenv run python main.py <garmin_username> <garmin_password>
+# Update data (planned - not yet implemented)
+pipenv run python update_data.py --source garmin --date today
+pipenv run python update_data.py --source myfitnesspal --date range:7d
 
 # Enter virtual environment for development
 pipenv shell
@@ -84,22 +95,39 @@ GARMIN_PASSWORD=your_garmin_password
 
 ## Key Design Patterns
 
-- **Privacy-first approach**: All processors include built-in data anonymization
+- **Data-centric approach**: Focus on comprehensive data collection over analysis
+- **Privacy-first design**: All processors include built-in data anonymization
 - **Modular data processing**: Each data source has its own processing method
-- **Health-focused analysis**: BMI calculations and health categorization align with medical standards
-- **Personalized recommendations**: Analysis targets specific demographics and goals (43-year-old, health + attractiveness focus)
+- **Local storage priority**: Files over databases for simplicity and privacy
+- **LLM-ready exports**: Structured CSV outputs for external analysis
 - **Error resilience**: Data processing continues even if individual files are missing or corrupted
-- **Data source prioritization**: Garmin data takes precedence over Google Fit when both are available
+- **Data source prioritization**: Real-time APIs (Garmin) prioritized over static exports
 
-## Data Flow Architecture
+## Recommended Data Collection Workflow
 
-The application follows this processing workflow:
-1. **PrivacyProtectedProcessor** loads and anonymizes data from all sources
-2. **FitnessAnalyzer** performs health assessments using the processed data
-3. Main orchestration in `main.py` coordinates the workflow and presents results
+### Daily Automated Collection
+1. **Garmin Connect**: Real-time sync of activity, heart rate, calories
+2. **MyFitnessPal**: Nutrition data via API (planned)
+3. **Sleep tracking**: Integration with health apps (planned)
 
-### Error Handling Patterns
-- Missing data files are handled gracefully (empty DataFrames returned)
-- Individual file processing failures don't stop the entire analysis
-- Garmin API connection issues fall back to local data sources
-- All user-facing errors include actionable guidance
+### Weekly Manual Input
+1. **Body measurements**: Waist, chest, arms using simple form
+2. **Subjective metrics**: Energy levels, motivation, stress (1-10 scales)
+3. **Progress photos**: Standardized poses for visual tracking
+
+### Monthly Deep Analysis
+1. **Export unified CSV**: `export_for_llm.py --days 30`
+2. **LLM analysis**: Send CSV to Claude/GPT for insights
+3. **Trend identification**: Weight, strength, consistency patterns
+4. **Goal adjustment**: Based on data-driven insights
+
+### Data Storage Structure
+```
+data/
+├── raw/                    # Original exports, never modified
+├── processed/             # Daily aggregated data
+│   ├── YYYY-MM/           # Monthly folders
+│   └── unified_daily.csv  # Master daily summary
+├── exports/               # LLM-ready summaries
+└── manual/                # User input forms
+```
