@@ -50,21 +50,31 @@ This project uses pipenv for dependency management. Core dependencies include:
 # Install dependencies
 pipenv install
 
-# Run basic analysis (for testing)
-pipenv run python main.py
-
-# Export data for LLM analysis (main workflow)
-pipenv run python export_for_llm.py --days 90 --output fitness_summary.csv
-
 # Setup Garmin Connect integration
 cp .env.example .env
 # Edit .env with your Garmin credentials
 
-# Update data (planned - not yet implemented)
-pipenv run python update_data.py --source garmin --date today
-pipenv run python update_data.py --source myfitnesspal --date range:7d
+# DATA UPDATE WORKFLOW (run first)
+# Update Garmin data (smart caching - only fetches missing/recent days)
+pipenv run python update_data.py --source garmin --days 30
 
-# Enter virtual environment for development
+# Fill all historical gaps (smart bulk update - only fetches missing dates)
+pipenv run python update_data.py --source garmin --fill-gaps --days 365
+
+# Force refresh all data (ignores cache)
+pipenv run python update_data.py --source garmin --days 30 --force
+
+# Check cache status
+pipenv run python update_data.py --info
+
+# ANALYSIS WORKFLOW
+# Export data for LLM analysis (uses cached data)
+pipenv run python export_for_llm.py --days 90
+
+# Run basic analysis (for testing)
+pipenv run python main.py
+
+# Development environment
 pipenv shell
 ```
 
@@ -105,29 +115,36 @@ GARMIN_PASSWORD=your_garmin_password
 
 ## Recommended Data Collection Workflow
 
-### Daily Automated Collection
-1. **Garmin Connect**: Real-time sync of activity, heart rate, calories
-2. **MyFitnessPal**: Nutrition data via API (planned)
-3. **Sleep tracking**: Integration with health apps (planned)
+### Daily Update Workflow
+1. **Update Garmin data**: `python update_data.py --source garmin --days 7`
+   - Smart caching: only fetches missing days and recent data
+   - Older data is preserved (won't change)
+   - Today + yesterday always refreshed (data can update)
 
-### Weekly Manual Input
-1. **Body measurements**: Waist, chest, arms using simple form
-2. **Subjective metrics**: Energy levels, motivation, stress (1-10 scales)
-3. **Progress photos**: Standardized poses for visual tracking
+### Weekly Deep Dive
+1. **Extended data sync**: `python update_data.py --source garmin --days 30`
+2. **Export for analysis**: `python export_for_llm.py --days 30`
+3. **LLM analysis**: Send CSV to Claude/GPT for insights
+4. **Manual input**: Body measurements, subjective metrics
 
-### Monthly Deep Analysis
-1. **Export unified CSV**: `export_for_llm.py --days 30`
-2. **LLM analysis**: Send CSV to Claude/GPT for insights
-3. **Trend identification**: Weight, strength, consistency patterns
-4. **Goal adjustment**: Based on data-driven insights
+### Monthly Analysis
+1. **Full data export**: `python export_for_llm.py --days 90`
+2. **Trend identification**: Weight, strength, consistency patterns  
+3. **Goal adjustment**: Based on data-driven insights
+4. **Cache maintenance**: Check `--info` for data completeness
 
 ### Data Storage Structure
 ```
-data/
-├── raw/                    # Original exports, never modified
-├── processed/             # Daily aggregated data
-│   ├── YYYY-MM/           # Monthly folders
-│   └── unified_daily.csv  # Master daily summary
-├── exports/               # LLM-ready summaries
-└── manual/                # User input forms
+data/                      # Raw fitness data (gitignored)
+├── FitIndex/             # Weight measurements
+├── FitNotes/             # Workout exports  
+├── Takeout/              # Google Fit data
+└── garmin/               # Cached Garmin API data ✨
+    ├── garmin_data.csv   # Daily activity cache
+    └── metadata.json     # Cache info & timestamps
+
+out/                       # Export outputs (gitignored)
+├── fitness_data_for_llm.csv  # Main LLM analysis file
+├── monthly_summaries/         # Historical exports
+└── reports/                   # Generated insights
 ```

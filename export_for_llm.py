@@ -9,6 +9,10 @@ from datetime import datetime, timedelta
 from src.data_processor import PrivacyProtectedProcessor, FitnessAnalyzer
 import argparse
 import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 def create_unified_daily_summary(analyzer: FitnessAnalyzer, days_back: int = 90) -> pd.DataFrame:
     """Create a unified daily summary combining all data sources"""
@@ -22,32 +26,50 @@ def create_unified_daily_summary(analyzer: FitnessAnalyzer, days_back: int = 90)
     
     # Weight data (daily average if multiple readings)
     if not analyzer.weight_data.empty:
-        weight_daily = analyzer.weight_data.groupby('Date').agg({
+        # Convert datetime to date for proper grouping
+        weight_data_copy = analyzer.weight_data.copy()
+        weight_data_copy['DateOnly'] = weight_data_copy['Date'].dt.date
+        weight_daily = weight_data_copy.groupby('DateOnly').agg({
             'Weight(kg)': 'mean',
             'BMI': 'mean'
         }).round(1)
-        summary_df = summary_df.merge(weight_daily, left_on='Date', right_index=True, how='left')
+        # Convert Date column in summary_df to date for matching
+        summary_df['DateOnly'] = pd.to_datetime(summary_df['Date']).dt.date
+        summary_df = summary_df.merge(weight_daily, left_on='DateOnly', right_index=True, how='left')
+        summary_df.drop('DateOnly', axis=1, inplace=True)
     
     # Workout data (daily aggregation)
     if not analyzer.workout_data.empty:
-        workout_daily = analyzer.workout_data.groupby('Date').agg({
+        # Convert datetime to date for proper grouping
+        workout_data_copy = analyzer.workout_data.copy()
+        workout_data_copy['DateOnly'] = pd.to_datetime(workout_data_copy['Date']).dt.date
+        workout_daily = workout_data_copy.groupby('DateOnly').agg({
             'ExerciseCount': 'sum',
             'TotalReps': 'sum',
             'AvgWeight': 'mean'
         }).round(1)
         workout_daily['WorkoutDuration'] = workout_daily['ExerciseCount'] * 2  # Estimate 2min per exercise
-        summary_df = summary_df.merge(workout_daily, left_on='Date', right_index=True, how='left')
+        # Use same date format for matching
+        summary_df['DateOnly'] = pd.to_datetime(summary_df['Date']).dt.date
+        summary_df = summary_df.merge(workout_daily, left_on='DateOnly', right_index=True, how='left')
+        summary_df.drop('DateOnly', axis=1, inplace=True)
     
     # Activity data (Garmin priority, Google Fit fallback)
     activity_data = analyzer.garmin_data if not analyzer.garmin_data.empty else analyzer.activity_data
     if not activity_data.empty:
-        activity_daily = activity_data.groupby('Date').agg({
+        # Convert datetime to date for proper grouping
+        activity_data_copy = activity_data.copy()
+        activity_data_copy['DateOnly'] = pd.to_datetime(activity_data_copy['Date']).dt.date
+        activity_daily = activity_data_copy.groupby('DateOnly').agg({
             'TotalSteps': 'sum',
             'TotalCalories': 'mean',
             'TotalDistance': 'sum',
             'ActiveMinutes': 'sum'
         }).round(0).astype('Int64')
-        summary_df = summary_df.merge(activity_daily, left_on='Date', right_index=True, how='left')
+        # Use same date format for matching
+        summary_df['DateOnly'] = pd.to_datetime(summary_df['Date']).dt.date
+        summary_df = summary_df.merge(activity_daily, left_on='DateOnly', right_index=True, how='left')
+        summary_df.drop('DateOnly', axis=1, inplace=True)
     
     # Add derived metrics
     summary_df['WeightChange_7d'] = summary_df['Weight(kg)'].diff(7).round(2)
@@ -63,13 +85,27 @@ def create_unified_daily_summary(analyzer: FitnessAnalyzer, days_back: int = 90)
     
     return summary_df
 
-def export_for_llm_analysis(output_file: str = "fitness_data_for_llm.csv", days_back: int = 90):
+def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", days_back: int = 90):
     """Export fitness data in LLM-friendly format"""
     
     print(f"📊 Exporting last {days_back} days of fitness data for LLM analysis...")
     
+    # Check for Garmin credentials
+    garmin_credentials = None
+    garmin_username = os.getenv('GARMIN_USERNAME')
+    garmin_password = os.getenv('GARMIN_PASSWORD')
+    
+    if garmin_username and garmin_password:
+        garmin_credentials = {
+            'username': garmin_username,
+            'password': garmin_password
+        }
+        print("📱 Garmin Connect integration enabled")
+    else:
+        print("⚠️  No Garmin credentials found in .env file")
+    
     # Load data
-    processor = PrivacyProtectedProcessor("data")
+    processor = PrivacyProtectedProcessor("data", garmin_credentials)
     analyzer = FitnessAnalyzer(processor)
     analyzer.load_data()
     
@@ -92,6 +128,9 @@ def export_for_llm_analysis(output_file: str = "fitness_data_for_llm.csv", days_
     
     summary_df = summary_df[[col for col in column_order if col in summary_df.columns]]
     
+    # Ensure output directory exists
+    os.makedirs(os.path.dirname(output_file), exist_ok=True)
+    
     # Export to CSV
     summary_df.to_csv(output_file, index=False)
     
@@ -110,7 +149,7 @@ def export_for_llm_analysis(output_file: str = "fitness_data_for_llm.csv", days_
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Export fitness data for LLM analysis")
-    parser.add_argument("--output", "-o", default="fitness_data_for_llm.csv", help="Output CSV file")
+    parser.add_argument("--output", "-o", default="out/fitness_data_for_llm.csv", help="Output CSV file")
     parser.add_argument("--days", "-d", type=int, default=90, help="Number of days to export")
     
     args = parser.parse_args()

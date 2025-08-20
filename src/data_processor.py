@@ -116,77 +116,51 @@ class PrivacyProtectedProcessor:
         return pd.DataFrame(daily_data)
     
     def _process_garmin_data(self, days_back: int = 30) -> pd.DataFrame:
-        """Process Garmin Connect data with privacy protection"""
-        if not GARMIN_AVAILABLE:
-            print("     ⚠️  Garmin Connect library not available. Install with: pipenv install garminconnect")
-            return pd.DataFrame()
-            
-        if not self.garmin_credentials:
-            print("     ⚠️  Garmin credentials not provided. Skipping Garmin data.")
-            return pd.DataFrame()
-            
-        try:
-            print("     🔐 Connecting to Garmin Connect...")
-            # Initialize Garmin API connection
-            if not self.garmin_api:
-                self.garmin_api = Garmin(
-                    self.garmin_credentials['username'], 
-                    self.garmin_credentials['password']
-                )
-                self.garmin_api.login()
-                print("     ✅ Successfully authenticated with Garmin")
+        """Process Garmin data from cache (use update_data.py to refresh)"""
+        garmin_cache_file = f"{self.data_dir}/garmin/garmin_data.csv"
+        
+        # Try to load cached data first
+        if os.path.exists(garmin_cache_file):
+            try:
+                cached_df = pd.read_csv(garmin_cache_file)
+                cached_df['Date'] = pd.to_datetime(cached_df['Date']).dt.date
                 
-            # Get data for last N days
-            end_date = datetime.now().date()
-            start_date = end_date - timedelta(days=days_back)
-            print(f"     📅 Fetching data from {start_date} to {end_date}")
-            
-            garmin_data = []
-            current_date = start_date
-            processed_days = 0
-            
-            while current_date <= end_date:
-                date_str = current_date.strftime('%Y-%m-%d')
-                try:
-                    print(f"     📊 Processing {date_str}...", end=' ')
-                    # Get daily user summary data - this contains all the metrics we need
-                    user_summary = self.garmin_api.get_user_summary(date_str)
+                # Filter to requested date range
+                end_date = datetime.now().date()
+                start_date = end_date - timedelta(days=days_back)
+                
+                filtered_df = cached_df[
+                    (cached_df['Date'] >= start_date) & 
+                    (cached_df['Date'] <= end_date)
+                ].copy()
+                
+                if not filtered_df.empty:
+                    # Convert cached format to expected format
+                    processed_df = pd.DataFrame({
+                        'Date': filtered_df['Date'],
+                        'TotalSteps': filtered_df['TotalSteps'].fillna(0),
+                        'StepsGoal': filtered_df['StepsGoal'].fillna(0),
+                        'TotalCalories': filtered_df['TotalCalories'].fillna(0),
+                        'ActiveCalories': filtered_df['ActiveCalories'].fillna(0),
+                        'TotalDistance': filtered_df['TotalDistance'].fillna(0),
+                        'ActiveMinutes': (filtered_df['ModerateMinutes'].fillna(0) + 
+                                        filtered_df['VigorousMinutes'].fillna(0))
+                    })
                     
-                    if user_summary and isinstance(user_summary, dict):
-                        daily_summary = {
-                            'Date': current_date,
-                            'TotalSteps': user_summary.get('totalSteps', 0),
-                            'StepsGoal': user_summary.get('dailyStepGoal', 0),
-                            'TotalCalories': user_summary.get('totalKilocalories', 0),
-                            'ActiveCalories': user_summary.get('activeKilocalories', 0),
-                            'TotalDistance': user_summary.get('totalDistanceMeters', 0),
-                            'ActiveMinutes': (user_summary.get('moderateIntensityMinutes') or 0) + (user_summary.get('vigorousIntensityMinutes') or 0)
-                        }
-                        garmin_data.append(daily_summary)
-                        print("✅")
-                    else:
-                        print("❌ No data")
-                        
-                except Exception as e:
-                    print(f"❌ Error: {str(e)}")
-                    pass  # Don't continue the loop indefinitely on errors
+                    print(f"     📁 Loaded {len(processed_df)} records from cache")
+                    print(f"     💡 To update Garmin data, run: python update_data.py --source garmin")
+                    return processed_df
+                else:
+                    print(f"     ⚠️  No cached data for requested date range ({start_date} to {end_date})")
                     
-                current_date += timedelta(days=1)
-                processed_days += 1
+            except Exception as e:
+                print(f"     ❌ Error reading cached Garmin data: {str(e)}")
                 
-                # Add a small delay to avoid rate limiting
-                if processed_days % 5 == 0:
-                    print(f"     ⏸️  Processed {processed_days}/{days_back + 1} days, brief pause...")
-                    import time
-                    time.sleep(1)
-                
-            print(f"     🎉 Completed Garmin data fetch: {len(garmin_data)} days with data")
-            return pd.DataFrame(garmin_data)
+        else:
+            print("     ⚠️  No Garmin cache found.")
             
-        except Exception as e:
-            print(f"     ❌ Error connecting to Garmin Connect: {str(e)}")
-            print("        Please check your credentials and internet connection.")
-            return pd.DataFrame()
+        print("     💡 Run 'python update_data.py --source garmin' to fetch Garmin data")
+        return pd.DataFrame()
 
 
 class FitnessAnalyzer:
