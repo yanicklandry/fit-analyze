@@ -14,6 +14,8 @@ beautifulsoup4 = "*"
 selenium = "*"
 google-api-python-client = "*"
 schedule = "*"
+garminconnect = "*"
+python-dotenv = "*"
 
 [dev-packages]
 

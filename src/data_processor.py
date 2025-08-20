@@ -7,13 +7,21 @@ from typing import Dict, List, Optional, Tuple
 import warnings
 warnings.filterwarnings('ignore')
 
+try:
+    from garminconnect import Garmin
+    GARMIN_AVAILABLE = True
+except ImportError:
+    GARMIN_AVAILABLE = False
+
 
 class PrivacyProtectedProcessor:
     """Handles fitness data with built-in privacy protection"""
     
-    def __init__(self, data_dir: str = "data"):
+    def __init__(self, data_dir: str = "data", garmin_credentials: Optional[Dict[str, str]] = None):
         self.data_dir = data_dir
         self.anonymized_data = {}
+        self.garmin_credentials = garmin_credentials
+        self.garmin_api = None
         
     def _anonymize_location_data(self, df: pd.DataFrame) -> pd.DataFrame:
         """Remove precise GPS coordinates, keep general activity patterns"""
@@ -106,6 +114,79 @@ class PrivacyProtectedProcessor:
                 continue
         
         return pd.DataFrame(daily_data)
+    
+    def _process_garmin_data(self, days_back: int = 30) -> pd.DataFrame:
+        """Process Garmin Connect data with privacy protection"""
+        if not GARMIN_AVAILABLE:
+            print("     ⚠️  Garmin Connect library not available. Install with: pipenv install garminconnect")
+            return pd.DataFrame()
+            
+        if not self.garmin_credentials:
+            print("     ⚠️  Garmin credentials not provided. Skipping Garmin data.")
+            return pd.DataFrame()
+            
+        try:
+            print("     🔐 Connecting to Garmin Connect...")
+            # Initialize Garmin API connection
+            if not self.garmin_api:
+                self.garmin_api = Garmin(
+                    self.garmin_credentials['username'], 
+                    self.garmin_credentials['password']
+                )
+                self.garmin_api.login()
+                print("     ✅ Successfully authenticated with Garmin")
+                
+            # Get data for last N days
+            end_date = datetime.now().date()
+            start_date = end_date - timedelta(days=days_back)
+            print(f"     📅 Fetching data from {start_date} to {end_date}")
+            
+            garmin_data = []
+            current_date = start_date
+            processed_days = 0
+            
+            while current_date <= end_date:
+                date_str = current_date.strftime('%Y-%m-%d')
+                try:
+                    print(f"     📊 Processing {date_str}...", end=' ')
+                    # Get daily user summary data - this contains all the metrics we need
+                    user_summary = self.garmin_api.get_user_summary(date_str)
+                    
+                    if user_summary and isinstance(user_summary, dict):
+                        daily_summary = {
+                            'Date': current_date,
+                            'TotalSteps': user_summary.get('totalSteps', 0),
+                            'StepsGoal': user_summary.get('dailyStepGoal', 0),
+                            'TotalCalories': user_summary.get('totalKilocalories', 0),
+                            'ActiveCalories': user_summary.get('activeKilocalories', 0),
+                            'TotalDistance': user_summary.get('totalDistanceMeters', 0),
+                            'ActiveMinutes': (user_summary.get('moderateIntensityMinutes') or 0) + (user_summary.get('vigorousIntensityMinutes') or 0)
+                        }
+                        garmin_data.append(daily_summary)
+                        print("✅")
+                    else:
+                        print("❌ No data")
+                        
+                except Exception as e:
+                    print(f"❌ Error: {str(e)}")
+                    pass  # Don't continue the loop indefinitely on errors
+                    
+                current_date += timedelta(days=1)
+                processed_days += 1
+                
+                # Add a small delay to avoid rate limiting
+                if processed_days % 5 == 0:
+                    print(f"     ⏸️  Processed {processed_days}/{days_back + 1} days, brief pause...")
+                    import time
+                    time.sleep(1)
+                
+            print(f"     🎉 Completed Garmin data fetch: {len(garmin_data)} days with data")
+            return pd.DataFrame(garmin_data)
+            
+        except Exception as e:
+            print(f"     ❌ Error connecting to Garmin Connect: {str(e)}")
+            print("        Please check your credentials and internet connection.")
+            return pd.DataFrame()
 
 
 class FitnessAnalyzer:
@@ -116,12 +197,25 @@ class FitnessAnalyzer:
         self.weight_data = None
         self.workout_data = None
         self.activity_data = None
+        self.garmin_data = None
         
     def load_data(self):
         """Load all processed data"""
+        print("  🔍 Loading weight data...")
         self.weight_data = self.processor._process_weight_data()
+        print(f"     Found {len(self.weight_data)} weight records")
+        
+        print("  🏋️  Loading workout data...")
         self.workout_data = self.processor._process_workout_data()
+        print(f"     Found {len(self.workout_data)} workout records")
+        
+        print("  📱 Loading Google Fit data...")
         self.activity_data = self.processor._process_google_fit_data()
+        print(f"     Found {len(self.activity_data)} activity records")
+        
+        print("  ⌚ Loading Garmin data...")
+        self.garmin_data = self.processor._process_garmin_data()
+        print(f"     Found {len(self.garmin_data)} Garmin records")
         
     def get_current_status(self) -> Dict:
         """Assess current fitness status for 43-year-old health goals"""
@@ -160,22 +254,37 @@ class FitnessAnalyzer:
             return "Obese"
     
     def _get_recent_activity_summary(self, days: int) -> Dict:
-        """Get activity summary for recent period"""
-        if self.activity_data.empty:
-            return {"error": "No activity data"}
-            
+        """Get activity summary for recent period, prioritizing Garmin data"""
         cutoff_date = datetime.now() - timedelta(days=days)
-        recent = self.activity_data[self.activity_data['Date'] >= cutoff_date]
+        
+        # Prioritize Garmin data if available
+        activity_source = None
+        if not self.garmin_data.empty:
+            recent = self.garmin_data[pd.to_datetime(self.garmin_data['Date']) >= cutoff_date]
+            activity_source = "Garmin"
+        elif not self.activity_data.empty:
+            recent = self.activity_data[self.activity_data['Date'] >= cutoff_date]
+            activity_source = "Google Fit"
+        else:
+            return {"error": "No activity data"}
         
         if recent.empty:
             return {"status": "No recent activity data"}
             
-        return {
+        result = {
             'avg_daily_steps': recent['TotalSteps'].mean(),
             'avg_daily_calories': recent['TotalCalories'].mean(),
             'avg_active_minutes': recent['ActiveMinutes'].mean(),
-            'total_days_with_data': len(recent)
+            'total_days_with_data': len(recent),
+            'data_source': activity_source
         }
+        
+        # Add Garmin-specific metrics if available
+        if activity_source == "Garmin" and 'StepsGoal' in recent.columns:
+            result['avg_steps_goal'] = recent['StepsGoal'].mean()
+            result['steps_goal_achievement'] = (recent['TotalSteps'].mean() / recent['StepsGoal'].mean() * 100) if recent['StepsGoal'].mean() > 0 else 0
+            
+        return result
     
     def get_fitness_recommendations(self) -> Dict:
         """Provide actionable fitness recommendations"""

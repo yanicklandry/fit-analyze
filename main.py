@@ -11,6 +11,10 @@ sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
 from data_processor import PrivacyProtectedProcessor, FitnessAnalyzer
 import json
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 
 def main():
@@ -18,8 +22,30 @@ def main():
     print("🏃‍♂️ Fitness Data Analyzer")
     print("=" * 40)
     
+    # Check for Garmin credentials (prioritize .env, fallback to command line)
+    garmin_credentials = None
+    garmin_username = os.getenv('GARMIN_USERNAME')
+    garmin_password = os.getenv('GARMIN_PASSWORD')
+    
+    if garmin_username and garmin_password:
+        garmin_credentials = {
+            'username': garmin_username,
+            'password': garmin_password
+        }
+        print("📱 Garmin Connect integration enabled (from .env)")
+    elif len(sys.argv) >= 3:
+        garmin_credentials = {
+            'username': sys.argv[1],
+            'password': sys.argv[2]
+        }
+        print("📱 Garmin Connect integration enabled (from command line)")
+    else:
+        print("ℹ️  To include Garmin data:")
+        print("    1. Create .env file with GARMIN_USERNAME and GARMIN_PASSWORD")
+        print("    2. Or run: python main.py <username> <password>")
+    
     # Initialize processor with privacy protection
-    processor = PrivacyProtectedProcessor()
+    processor = PrivacyProtectedProcessor(garmin_credentials=garmin_credentials)
     analyzer = FitnessAnalyzer(processor)
     
     try:
@@ -49,10 +75,16 @@ def main():
         # Display recent activity
         recent_activity = status.get('recent_activity_level', {})
         if "error" not in recent_activity and "status" not in recent_activity:
-            print(f"\nRecent Activity (30 days):")
+            data_source = recent_activity.get('data_source', 'Unknown')
+            print(f"\nRecent Activity (30 days) - Source: {data_source}:")
             print(f"  Average daily steps: {recent_activity.get('avg_daily_steps', 0):.0f}")
             print(f"  Average daily calories: {recent_activity.get('avg_daily_calories', 0):.0f}")
             print(f"  Average active minutes: {recent_activity.get('avg_active_minutes', 0):.0f}")
+            
+            # Show Garmin-specific metrics if available
+            if 'avg_steps_goal' in recent_activity:
+                print(f"  Daily steps goal: {recent_activity.get('avg_steps_goal', 0):.0f}")
+                print(f"  Goal achievement: {recent_activity.get('steps_goal_achievement', 0):.1f}%")
         
         # Get recommendations
         print("\n💡 Personalized Recommendations:")
