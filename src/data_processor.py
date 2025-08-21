@@ -59,22 +59,51 @@ class PrivacyProtectedProcessor:
     
     def _process_workout_data(self) -> pd.DataFrame:
         """Process FitNotes workout history"""
-        workout_file = f"{self.data_dir}/FitNotes/FitNotes_Export_2025_08_20_11_33_23.csv"
+        fitnotes_dir = f"{self.data_dir}/FitNotes"
         
-        if not os.path.exists(workout_file):
+        if not os.path.exists(fitnotes_dir):
             return pd.DataFrame()
+        
+        # Find the latest FitNotes export file
+        fitnotes_files = [f for f in os.listdir(fitnotes_dir) if f.startswith('FitNotes_Export_') and f.endswith('.csv')]
+        
+        if not fitnotes_files:
+            return pd.DataFrame()
+        
+        # Sort by filename to get the latest export (they contain timestamps)
+        latest_file = sorted(fitnotes_files)[-1]
+        workout_file = f"{fitnotes_dir}/{latest_file}"
             
         df = pd.read_csv(workout_file)
         df['Date'] = pd.to_datetime(df['Date'])
         
-        # Aggregate by date and exercise type for privacy
-        daily_workouts = df.groupby(['Date', 'Category']).agg({
-            'Exercise': 'count',
-            'Reps': 'sum',
-            'Weight': 'mean'
+        # FitNotes structure: Each row is one SET
+        # - Reps column = reps for that set
+        # - Weight 0.0 = bodyweight exercise
+        # - Each exercise may have multiple sets (multiple rows with same exercise name)
+        
+        # Count sets per exercise (each row is a set)
+        sets_per_exercise = df.groupby(['Date', 'Exercise', 'Category']).size().reset_index(name='SetCount')
+        
+        # Sum reps per exercise (total reps across all sets)
+        reps_per_exercise = df.groupby(['Date', 'Exercise', 'Category'])['Reps'].sum().reset_index(name='TotalReps')
+        
+        # Get max weight per exercise (for bodyweight exercises, this will be 0.0)
+        weight_per_exercise = df.groupby(['Date', 'Exercise', 'Category'])['Weight'].max().reset_index(name='MaxWeight')
+        
+        # Merge exercise-level data
+        exercise_summary = sets_per_exercise.merge(reps_per_exercise, on=['Date', 'Exercise', 'Category'])
+        exercise_summary = exercise_summary.merge(weight_per_exercise, on=['Date', 'Exercise', 'Category'])
+        
+        # Aggregate by date and category for daily summary
+        daily_workouts = exercise_summary.groupby(['Date', 'Category']).agg({
+            'Exercise': 'nunique',  # Count unique exercises per category
+            'SetCount': 'sum',      # Total sets per category  
+            'TotalReps': 'sum',     # Total reps per category
+            'MaxWeight': 'mean'     # Average max weight per category
         }).reset_index()
         
-        daily_workouts.columns = ['Date', 'Category', 'ExerciseCount', 'TotalReps', 'AvgWeight']
+        daily_workouts.columns = ['Date', 'Category', 'ExerciseCount', 'TotalSets', 'TotalReps', 'AvgWeight']
         
         return daily_workouts
     

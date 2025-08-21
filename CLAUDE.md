@@ -54,6 +54,9 @@ This project uses pipenv for dependency management. Core dependencies include:
 # Install dependencies
 pipenv install
 
+# Install development dependencies (testing, linting)
+pipenv install --dev
+
 # Setup Garmin Connect integration
 cp .env.example .env
 # Edit .env with your Garmin credentials
@@ -89,6 +92,25 @@ pipenv run python export_for_llm.py --days 90
 
 # Run basic analysis (for testing)
 pipenv run python main.py
+
+# TESTING WORKFLOW
+# Run all tests (Python backend + Next.js frontend + linting)
+python run_tests.py
+
+# Run only Python backend tests
+pipenv run pytest tests/ -v
+
+# Run Python tests with coverage
+pipenv run pytest --cov=src --cov-report=html --cov-report=term
+
+# Run only frontend tests
+cd frontend && npm test
+
+# Run frontend tests with coverage
+cd frontend && npm run test:coverage
+
+# Run linting
+cd frontend && npm run lint
 
 # Development environment
 pipenv shell

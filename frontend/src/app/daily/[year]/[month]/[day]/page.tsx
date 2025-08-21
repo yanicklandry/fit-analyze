@@ -177,7 +177,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
         dailyData.activity = {
           steps: activity.TotalSteps || activity.Steps || 0,
           calories: activity.TotalCalories || activity.Calories || 0,
-          distance: activity.TotalDistance || activity.Distance_km || 0,
+          distance: (activity.TotalDistance || activity.Distance_km || 0) / 1000, // Convert meters to km
           active_minutes: activity.ActiveMinutes || 0
         };
       }
@@ -284,6 +284,13 @@ export default function DailyDashboard({ params }: DailyPageProps) {
     setDetailedMeals(null);
     // Only depend on selectedDate, not year/month/day separately
   }, [selectedDate]);
+
+  // Auto-load workout details when workout data becomes available
+  useEffect(() => {
+    if (data && data.workouts && !detailedWorkouts && !detailsLoading.workouts) {
+      fetchDetailedWorkouts(data.date);
+    }
+  }, [data?.workouts]);
 
   if (loading) {
     return (
@@ -402,7 +409,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
             <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
               {/* Weight Card */}
               {data.weight && (
-                <Col xs={24} sm={12} md={6}>
+                <Col xs={24} sm={12} lg={6}>
                   <Card>
                     <Statistic
                       title="Weight"
@@ -420,7 +427,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
 
               {/* Steps Card */}
               {data.activity && (
-                <Col xs={24} sm={12} md={6}>
+                <Col xs={24} sm={12} lg={6}>
                   <Card>
                     <Statistic
                       title="Steps"
@@ -435,48 +442,49 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                 </Col>
               )}
 
-              {/* Activity Calories */}
-              {data.activity && (
-                <Col xs={24} sm={12} md={6}>
-                  <Card>
-                    <Statistic
-                      title="Activity Calories"
-                      value={Math.round(data.activity.calories)}
-                      suffix="cal"
-                      prefix={<FireOutlined />}
-                      valueStyle={{ color: '#fa8c16' }}
-                    />
-                    <div style={{ marginTop: 8, fontSize: '14px', color: '#666' }}>
-                      {data.activity.active_minutes} active min
-                    </div>
-                  </Card>
-                </Col>
-              )}
-
-              {/* Workout Duration */}
+              {/* Workout Summary */}
               {data.workouts && (
-                <Col xs={24} sm={12} md={6}>
-                  <Card>
+                <Col xs={24} sm={12} lg={6}>
+                  <Card style={{ height: '100%' }}>
                     <Statistic
-                      title="Workout Time"
+                      title="Workout"
                       value={data.workouts.duration_estimate}
                       suffix="min"
                       prefix={<TrophyOutlined />}
                       valueStyle={{ color: '#722ed1' }}
                     />
                     <div style={{ marginTop: 8, fontSize: '14px', color: '#666' }}>
-                      {data.workouts.total_exercises} exercises
+                      {data.workouts.categories.join(' + ')} • {data.workouts.total_exercises} exercises
+                    </div>
+                  </Card>
+                </Col>
+              )}
+
+              {/* Nutrition Summary */}
+              {data.nutrition && (
+                <Col xs={24} sm={12} lg={6}>
+                  <Card style={{ height: '100%' }}>
+                    <Statistic
+                      title="Calories"
+                      value={Math.round(data.nutrition.calories)}
+                      suffix="cal"
+                      prefix={<FireOutlined />}
+                      valueStyle={{ color: '#ff7300' }}
+                    />
+                    <div style={{ marginTop: 8, fontSize: '12px', color: '#666' }}>
+                      P: {Math.round(data.nutrition.protein)}g | C: {Math.round(data.nutrition.carbs)}g | F: {Math.round(data.nutrition.fat)}g
                     </div>
                   </Card>
                 </Col>
               )}
             </Row>
 
-            {/* Nutrition Section */}
+            {/* Nutrition & Meals Section */}
             {data.nutrition && (
-              <Card title="Nutrition Intake" style={{ marginBottom: '24px' }}>
-                <Row gutter={[16, 16]}>
-                  <Col xs={24} sm={12} md={6}>
+              <Card title="Nutrition & Meals" style={{ marginBottom: '24px' }}>
+                {/* Nutrition Summary */}
+                <Row gutter={[24, 16]} style={{ marginBottom: '20px' }}>
+                  <Col xs={24} sm={12} md={8}>
                     <div style={{ textAlign: 'center' }}>
                       <Progress
                         type="circle"
@@ -491,209 +499,34 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                       </div>
                     </div>
                   </Col>
-                  <Col xs={24} sm={12} md={6}>
-                    <div style={{ textAlign: 'center' }}>
-                      <Progress
-                        type="circle"
-                        percent={Math.round((data.nutrition.protein / data.goals.daily_protein) * 100)}
-                        format={percent => `${Math.round(percent || 0)}%`}
-                        strokeColor="#8884d8"
-                        size={120}
-                      />
-                      <div style={{ marginTop: 12, fontWeight: 'bold', fontSize: '16px' }}>Protein</div>
-                      <div style={{ color: '#666' }}>
-                        {Math.round(data.nutrition.protein)}g / {data.goals.daily_protein}g
-                      </div>
-                    </div>
-                  </Col>
-                  <Col xs={24} sm={12} md={6}>
-                    <div style={{ textAlign: 'center' }}>
-                      <Progress
-                        type="circle"
-                        percent={Math.round((data.nutrition.carbs / data.goals.daily_carbs) * 100)}
-                        format={percent => `${Math.round(percent || 0)}%`}
-                        strokeColor="#82ca9d"
-                        size={120}
-                      />
-                      <div style={{ marginTop: 12, fontWeight: 'bold', fontSize: '16px' }}>Carbs</div>
-                      <div style={{ color: '#666' }}>
-                        {Math.round(data.nutrition.carbs)}g / {data.goals.daily_carbs}g
-                      </div>
-                    </div>
-                  </Col>
-                  <Col xs={24} sm={12} md={6}>
-                    <div style={{ textAlign: 'center' }}>
-                      <Progress
-                        type="circle"
-                        percent={Math.round((data.nutrition.fat / data.goals.daily_fat) * 100)}
-                        format={percent => `${Math.round(percent || 0)}%`}
-                        strokeColor="#ffc658"
-                        size={120}
-                      />
-                      <div style={{ marginTop: 12, fontWeight: 'bold', fontSize: '16px' }}>Fat</div>
-                      <div style={{ color: '#666' }}>
-                        {Math.round(data.nutrition.fat)}g / {data.goals.daily_fat}g
-                      </div>
-                    </div>
-                  </Col>
-                </Row>
-              </Card>
-            )}
-
-            {/* Workout Details */}
-            {data.workouts && (
-              <Card title="Workout Summary" style={{ marginBottom: '24px' }}>
-                <Row gutter={[16, 16]} align="middle" style={{ marginBottom: '16px' }}>
-                  <Col xs={24} md={8}>
-                    <Statistic
-                      title="Total Exercises"
-                      value={data.workouts.total_exercises}
-                      valueStyle={{ color: '#722ed1' }}
-                    />
-                  </Col>
-                  <Col xs={24} md={8}>
-                    <Statistic
-                      title="Total Reps"
-                      value={data.workouts.total_reps}
-                      valueStyle={{ color: '#722ed1' }}
-                    />
-                  </Col>
-                  <Col xs={24} md={8}>
-                    <div>
-                      <div style={{ fontSize: '14px', color: '#666', marginBottom: '8px' }}>
-                        Muscle Groups:
-                      </div>
-                      <Space wrap>
-                        {data.workouts.categories.map(category => (
-                          <Tag key={category} color="purple">
-                            {category}
-                          </Tag>
-                        ))}
+                  <Col xs={24} sm={12} md={16}>
+                    <div style={{ paddingLeft: '16px' }}>
+                      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f0f0f0' }}>
+                          <span style={{ fontWeight: 'bold', color: '#8884d8' }}>Protein</span>
+                          <span>{Math.round(data.nutrition.protein)}g / {data.goals.daily_protein}g ({Math.round((data.nutrition.protein / data.goals.daily_protein) * 100)}%)</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f0f0f0' }}>
+                          <span style={{ fontWeight: 'bold', color: '#82ca9d' }}>Carbs</span>
+                          <span>{Math.round(data.nutrition.carbs)}g / {data.goals.daily_carbs}g ({Math.round((data.nutrition.carbs / data.goals.daily_carbs) * 100)}%)</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0' }}>
+                          <span style={{ fontWeight: 'bold', color: '#ffc658' }}>Fat</span>
+                          <span>{Math.round(data.nutrition.fat)}g / {data.goals.daily_fat}g ({Math.round((data.nutrition.fat / data.goals.daily_fat) * 100)}%)</span>
+                        </div>
                       </Space>
                     </div>
                   </Col>
                 </Row>
-                
-                <Collapse
-                  items={[
-                    {
-                      key: '1',
-                      label: (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span>🏋️ Detailed Workout Breakdown</span>
-                          {detailedWorkouts && (
-                            <Badge count={detailedWorkouts.total_exercises} showZero style={{ marginRight: '8px' }}>
-                              <span>Exercises</span>
-                            </Badge>
-                          )}
-                        </div>
-                      ),
-                      children: (
-                        <div>
-                          {detailsLoading.workouts ? (
-                            <div style={{ textAlign: 'center', padding: '20px' }}>
-                              <Spin />
-                            </div>
-                          ) : detailedWorkouts ? (
-                            <div>
-                              {detailedWorkouts.workouts.map((workout, index) => (
-                                <Card
-                                  key={`${workout.exercise}-${index}`}
-                                  size="small"
-                                  title={
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                      <span>{workout.exercise}</span>
-                                      <Tag color="blue">{workout.category}</Tag>
-                                    </div>
-                                  }
-                                  style={{ marginBottom: '12px' }}
-                                >
-                                  <Row gutter={[16, 8]} style={{ marginBottom: '12px' }}>
-                                    <Col xs={8}>
-                                      <Statistic
-                                        title="Sets"
-                                        value={workout.total_sets}
-                                        valueStyle={{ fontSize: '16px' }}
-                                      />
-                                    </Col>
-                                    <Col xs={8}>
-                                      <Statistic
-                                        title="Total Reps"
-                                        value={workout.total_reps}
-                                        valueStyle={{ fontSize: '16px' }}
-                                      />
-                                    </Col>
-                                    <Col xs={8}>
-                                      <Statistic
-                                        title="Max Weight"
-                                        value={workout.max_weight}
-                                        suffix="kg"
-                                        valueStyle={{ fontSize: '16px' }}
-                                      />
-                                    </Col>
-                                  </Row>
-                                  
-                                  <Table
-                                    size="small"
-                                    dataSource={workout.sets.map((set, setIndex) => ({
-                                      key: setIndex,
-                                      set: setIndex + 1,
-                                      ...set
-                                    }))}
-                                    columns={[
-                                      { title: 'Set', dataIndex: 'set', key: 'set', width: 50 },
-                                      { 
-                                        title: 'Weight (kg)', 
-                                        dataIndex: 'weight', 
-                                        key: 'weight',
-                                        render: (value) => value > 0 ? value : '-'
-                                      },
-                                      { title: 'Reps', dataIndex: 'reps', key: 'reps' },
-                                      { 
-                                        title: 'Distance (m)', 
-                                        dataIndex: 'distance', 
-                                        key: 'distance',
-                                        render: (value) => value ? value : '-'
-                                      },
-                                      { 
-                                        title: 'Time', 
-                                        dataIndex: 'time', 
-                                        key: 'time',
-                                        render: (value) => value || '-'
-                                      }
-                                    ]}
-                                    pagination={false}
-                                    bordered
-                                  />
-                                </Card>
-                              ))}
-                            </div>
-                          ) : (
-                            <Empty description="Click to load detailed workout data" />
-                          )}
-                        </div>
-                      )
-                    }
-                  ]}
-                  onChange={(key) => {
-                    if (key.includes('1') && !detailedWorkouts && !detailsLoading.workouts) {
-                      fetchDetailedWorkouts(data.date);
-                    }
-                  }}
-                />
-              </Card>
-            )}
 
-            {/* Nutrition Meals Details */}
-            {data.nutrition && (
-              <Card title="Meal Breakdown" style={{ marginBottom: '24px' }}>
+                {/* Meal Breakdown */}
                 <Collapse
                   items={[
                     {
                       key: '1',
                       label: (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span>🍽️ Detailed Meal Information</span>
+                          <span>🍽️ Detailed Meal Breakdown</span>
                           {detailedMeals && (
                             <Badge count={detailedMeals.meals.filter(m => m.totals.calories > 0).length} showZero style={{ marginRight: '8px' }}>
                               <span>Meals</span>
@@ -776,6 +609,110 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                   onChange={(key) => {
                     if (key.includes('1') && !detailedMeals && !detailsLoading.meals) {
                       fetchDetailedMeals(data.date);
+                    }
+                  }}
+                />
+              </Card>
+            )}
+
+            {/* Workout Exercise Details */}
+            {data.workouts && (
+              <Card title="Exercise Breakdown" style={{ marginBottom: '24px' }}>
+                {/* Quick Exercise Summary */}
+                {detailedWorkouts ? (
+                  <div style={{ marginBottom: '16px' }}>
+                    <Space direction="vertical" size="small" style={{ width: '100%' }}>
+                      {detailedWorkouts.workouts.map((workout, index) => {
+                        const reps = workout.sets.map(set => set.reps);
+                        const minReps = Math.min(...reps);
+                        const maxReps = Math.max(...reps);
+                        const repDisplay = minReps === maxReps ? `${workout.total_sets}x${minReps}` : `${workout.total_sets}x${minReps}-${maxReps}`;
+                        const weights = workout.sets.map(set => set.weight).filter(w => w > 0);
+                        const weightDisplay = weights.length > 0 ? ` @ ${Math.max(...weights)}kg` : '';
+                        
+                        return (
+                          <div key={`summary-${workout.exercise}-${index}`} style={{ 
+                            padding: '8px 12px', 
+                            backgroundColor: '#fafafa', 
+                            borderRadius: '4px',
+                            fontSize: '14px'
+                          }}>
+                            <Text><strong>{workout.exercise}</strong>: {repDisplay}{weightDisplay}</Text>
+                          </div>
+                        );
+                      })}
+                    </Space>
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', color: '#999', marginBottom: '16px', fontSize: '14px' }}>
+                    Click below to load exercise details
+                  </div>
+                )}
+                
+                <Collapse
+                  items={[
+                    {
+                      key: '1',
+                      label: (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span>📋 Exercise Details</span>
+                          {detailedWorkouts && (
+                            <Badge count={detailedWorkouts.total_exercises} showZero style={{ marginRight: '8px' }}>
+                              <span>Exercises</span>
+                            </Badge>
+                          )}
+                        </div>
+                      ),
+                      children: (
+                        <div>
+                          {detailsLoading.workouts ? (
+                            <div style={{ textAlign: 'center', padding: '20px' }}>
+                              <Spin />
+                            </div>
+                          ) : detailedWorkouts ? (
+                            <div>
+                              <Space direction="vertical" style={{ width: '100%' }}>
+                                {detailedWorkouts.workouts.map((workout, index) => {
+                                  // Show all individual sets in chronological order (last set = newest)
+                                  // workout.sets are already in the order they appear in FitNotes (chronological)
+                                  const setsList = workout.sets.map(set => {
+                                    if (set.weight > 0) {
+                                      return `${set.reps}@${set.weight}kg`;
+                                    } else {
+                                      return `${set.reps}`;
+                                    }
+                                  }).join(', ');
+                                  
+                                  return (
+                                    <Card key={`detailed-${workout.exercise}-${index}`} size="small">
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                        <div style={{ flex: 1 }}>
+                                          <div style={{ display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
+                                            <Text strong style={{ fontSize: '16px', marginRight: '8px' }}>
+                                              {workout.exercise}
+                                            </Text>
+                                            <Tag color="purple" size="small">{workout.category}</Tag>
+                                          </div>
+                                          <div style={{ color: '#666', fontSize: '14px', fontFamily: 'monospace' }}>
+                                            Sets: {setsList}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </Card>
+                                  );
+                                })}
+                              </Space>
+                            </div>
+                          ) : (
+                            <Empty description="Click to load detailed workout data" />
+                          )}
+                        </div>
+                      )
+                    }
+                  ]}
+                  onChange={(key) => {
+                    if (key.includes('1') && !detailedWorkouts && !detailsLoading.workouts) {
+                      fetchDetailedWorkouts(data.date);
                     }
                   }}
                 />

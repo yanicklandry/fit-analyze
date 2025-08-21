@@ -301,13 +301,17 @@ async def get_detailed_workouts(date: str):
         target_date = datetime.strptime(date, '%Y-%m-%d').date()
         
         # Read raw FitNotes data without aggregation
-        workout_files = [f for f in os.listdir(f"{processor.data_dir}/FitNotes") if f.endswith('.csv')]
+        fitnotes_dir = f"{processor.data_dir}/FitNotes"
+        if not os.path.exists(fitnotes_dir):
+            return {"date": date, "workouts": []}
+        
+        workout_files = [f for f in os.listdir(fitnotes_dir) if f.startswith('FitNotes_Export_') and f.endswith('.csv')]
         if not workout_files:
             return {"date": date, "workouts": []}
         
-        # Get the latest FitNotes file
-        latest_file = max(workout_files)
-        workout_file = f"{processor.data_dir}/FitNotes/{latest_file}"
+        # Get the latest FitNotes file (sorted by timestamp in filename)
+        latest_file = sorted(workout_files)[-1]
+        workout_file = f"{fitnotes_dir}/{latest_file}"
         
         if not os.path.exists(workout_file):
             return {"date": date, "workouts": []}
@@ -358,60 +362,99 @@ async def get_detailed_workouts(date: str):
 @app.get("/detailed-meals/{date}")
 async def get_detailed_meals(date: str):
     """Get detailed meal information for a specific date"""
+    global processor
+    if processor is None:
+        processor = PrivacyProtectedProcessor()
     
-    # For now, return a placeholder structure since we need to enhance MyFitnessPal integration
-    # This will be implemented when we modify the MyFitnessPal data fetching
-    return {
-        "date": date,
-        "meals": [
-            {
-                "meal_name": "Breakfast",
-                "foods": [],
-                "totals": {
-                    "calories": 0,
-                    "protein": 0,
-                    "carbs": 0,
-                    "fat": 0
-                }
-            },
-            {
-                "meal_name": "Lunch", 
-                "foods": [],
-                "totals": {
-                    "calories": 0,
-                    "protein": 0,
-                    "carbs": 0,
-                    "fat": 0
-                }
-            },
-            {
-                "meal_name": "Dinner",
-                "foods": [],
-                "totals": {
-                    "calories": 0,
-                    "protein": 0,
-                    "carbs": 0,
-                    "fat": 0
-                }
-            },
-            {
-                "meal_name": "Snacks",
-                "foods": [],
-                "totals": {
-                    "calories": 0,
-                    "protein": 0,
-                    "carbs": 0,
-                    "fat": 0
-                }
+    try:
+        # Get daily nutrition data
+        nutrition_df = processor._process_myfitnesspal_data()
+        
+        if nutrition_df.empty:
+            # Return empty meal structure
+            return {
+                "date": date,
+                "meals": [
+                    {"meal_name": "Breakfast", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Lunch", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Dinner", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Snacks", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}}
+                ],
+                "daily_totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
             }
-        ],
-        "daily_totals": {
-            "calories": 0,
-            "protein": 0,
-            "carbs": 0,
-            "fat": 0
+        
+        # Find data for the specific date
+        nutrition_df['Date'] = pd.to_datetime(nutrition_df['Date']).dt.date
+        target_date = datetime.strptime(date, '%Y-%m-%d').date()
+        day_nutrition = nutrition_df[nutrition_df['Date'] == target_date]
+        
+        if day_nutrition.empty or day_nutrition.iloc[0]['Calories'] == 0:
+            # No data for this date
+            return {
+                "date": date,
+                "meals": [
+                    {"meal_name": "Breakfast", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Lunch", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Dinner", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}},
+                    {"meal_name": "Snacks", "foods": [], "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}}
+                ],
+                "daily_totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
+            }
+        
+        # Get daily totals
+        daily_data = day_nutrition.iloc[0]
+        daily_totals = {
+            "calories": float(daily_data['Calories']),
+            "protein": float(daily_data['Protein']),
+            "carbs": float(daily_data['Carbohydrates']),
+            "fat": float(daily_data['Fat'])
         }
-    }
+        
+        # Distribute across typical meal patterns (rough estimates)
+        # Breakfast: 25%, Lunch: 35%, Dinner: 35%, Snacks: 5%
+        meal_distributions = [0.25, 0.35, 0.35, 0.05]
+        meal_names = ["Breakfast", "Lunch", "Dinner", "Snacks"]
+        
+        meals = []
+        for i, (name, ratio) in enumerate(zip(meal_names, meal_distributions)):
+            meal_totals = {
+                "calories": round(daily_totals["calories"] * ratio, 1),
+                "protein": round(daily_totals["protein"] * ratio, 1),
+                "carbs": round(daily_totals["carbs"] * ratio, 1),
+                "fat": round(daily_totals["fat"] * ratio, 1)
+            }
+            
+            # Only show meals with meaningful calories
+            if meal_totals["calories"] > 50:
+                meals.append({
+                    "meal_name": name,
+                    "foods": [
+                        {
+                            "name": f"Estimated {name} intake",
+                            "calories": meal_totals["calories"],
+                            "protein": meal_totals["protein"],
+                            "carbs": meal_totals["carbs"],
+                            "fat": meal_totals["fat"],
+                            "quantity": "1 meal"
+                        }
+                    ],
+                    "totals": meal_totals
+                })
+            else:
+                meals.append({
+                    "meal_name": name,
+                    "foods": [],
+                    "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
+                })
+        
+        return {
+            "date": date,
+            "meals": meals,
+            "daily_totals": daily_totals
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing meal data: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn
