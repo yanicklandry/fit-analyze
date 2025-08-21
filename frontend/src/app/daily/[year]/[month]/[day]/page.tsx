@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, use } from 'react';
+import React, { useState, useEffect, use, useMemo } from 'react';
 import { 
   Layout, 
   Card, 
@@ -144,8 +144,8 @@ export default function DailyDashboard({ params }: DailyPageProps) {
   // Unwrap params Promise using React.use()
   const { year, month, day } = use(params);
   
-  // Parse date from URL parameters
-  const selectedDate = dayjs(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`);
+  // Parse date from URL parameters (memoize to avoid new instance each render)
+  const selectedDate = useMemo(() => dayjs(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`), [year, month, day]);
 
   const fetchDayData = async (date: dayjs.Dayjs) => {
     setLoading(true);
@@ -282,7 +282,8 @@ export default function DailyDashboard({ params }: DailyPageProps) {
     // Clear detailed data when date changes
     setDetailedWorkouts(null);
     setDetailedMeals(null);
-  }, [year, month, day, selectedDate]);
+    // Only depend on selectedDate, not year/month/day separately
+  }, [selectedDate]);
 
   if (loading) {
     return (
