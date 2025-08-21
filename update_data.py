@@ -33,6 +33,18 @@ try:
 except ImportError:
     GOOGLE_DRIVE_AVAILABLE = False
 
+try:
+    import myfitnesspal
+    MYFITNESSPAL_AVAILABLE = True
+except ImportError:
+    MYFITNESSPAL_AVAILABLE = False
+
+try:
+    import dropbox
+    DROPBOX_AVAILABLE = True
+except ImportError:
+    DROPBOX_AVAILABLE = False
+
 
 class DataUpdater:
     """Handles fetching and caching data from various sources"""
@@ -41,10 +53,14 @@ class DataUpdater:
         self.data_dir = data_dir
         self.garmin_cache_dir = f"{data_dir}/garmin"
         self.fitnotes_dir = f"{data_dir}/FitNotes"
+        self.fitindex_dir = f"{data_dir}/FitIndex"
+        self.myfitnesspal_cache_dir = f"{data_dir}/myfitnesspal"
         
         # Ensure cache directories exist
         os.makedirs(self.garmin_cache_dir, exist_ok=True)
         os.makedirs(self.fitnotes_dir, exist_ok=True)
+        os.makedirs(self.fitindex_dir, exist_ok=True)
+        os.makedirs(self.myfitnesspal_cache_dir, exist_ok=True)
         
     def update_garmin_data(self, days_back: int = 7, force_update: bool = False, fill_gaps: bool = False):
         """Update Garmin data, only fetching missing or recent days"""
@@ -265,15 +281,92 @@ class DataUpdater:
             
         
     def _update_fitnotes_auto(self):
-        """Automatic FitNotes update from Google Drive"""
+        """Automatic FitNotes update from Dropbox or Google Drive"""
+        
+        # Check for Dropbox access token first (simpler setup)
+        dropbox_token = os.getenv('DROPBOX_ACCESS_TOKEN')
+        if dropbox_token and DROPBOX_AVAILABLE:
+            print("📁 Using Dropbox integration...")
+            return self._download_from_dropbox(dropbox_token)
+        
+        # Fall back to Google Drive
         if not GOOGLE_DRIVE_AVAILABLE:
-            print("❌ Google Drive API not available for automatic mode.")
-            print("💡 Install with: pipenv install google-api-python-client google-auth google-auth-oauthlib")
+            print("❌ Neither Google Drive nor Dropbox integration available.")
+            print("For Dropbox: Set DROPBOX_ACCESS_TOKEN in .env and install: pipenv install dropbox")
+            print("For Google Drive: Install: pipenv install google-api-python-client google-auth google-auth-oauthlib")
             return False
             
         print("📁 Checking Google Drive for latest FitNotes export...")
         return self._download_from_google_drive()
         
+    def _download_from_dropbox(self, access_token: str):
+        """Download latest FitNotes file from Dropbox"""
+        try:
+            dbx = dropbox.Dropbox(access_token)
+            
+            print("🔍 Searching for FitNotes export files in Dropbox...")
+            
+            # Search for FitNotes files in the root directory and Downloads folder
+            search_paths = ["/", "/Downloads", "/Apps"]
+            latest_file = None
+            latest_time = None
+            
+            for path in search_paths:
+                try:
+                    # List files in the path
+                    result = dbx.files_list_folder(path)
+                    
+                    for entry in result.entries:
+                        if (isinstance(entry, dropbox.files.FileMetadata) and 
+                            entry.name.startswith('FitNotes_Export_') and 
+                            entry.name.endswith('.csv')):
+                            
+                            if latest_time is None or entry.client_modified > latest_time:
+                                latest_file = entry
+                                latest_time = entry.client_modified
+                                
+                except dropbox.exceptions.ApiError as e:
+                    # Path might not exist or not accessible, continue
+                    continue
+            
+            if not latest_file:
+                print("❌ No FitNotes export files found in Dropbox")
+                print("💡 Make sure to upload FitNotes_Export_*.csv files to your Dropbox")
+                return False
+            
+            print(f"📁 Found latest file: {latest_file.name}")
+            print(f"📅 Last modified: {latest_file.client_modified}")
+            
+            # Check if we already have this file
+            local_path = f"{self.fitnotes_dir}/{latest_file.name}"
+            if os.path.exists(local_path):
+                local_mod_time = datetime.fromtimestamp(os.path.getmtime(local_path))
+                if local_mod_time.replace(tzinfo=None) >= latest_file.client_modified.replace(tzinfo=None):
+                    print("✅ Local file is already up to date")
+                    return True
+            
+            # Download the file
+            print(f"📥 Downloading {latest_file.name}...")
+            _, response = dbx.files_download(latest_file.path_lower)
+            
+            with open(local_path, 'wb') as f:
+                f.write(response.content)
+            
+            print(f"✅ Downloaded to {local_path}")
+            
+            # Clean up old files
+            self._cleanup_old_fitnotes_files(latest_file.name)
+            
+            return True
+            
+        except dropbox.exceptions.AuthError:
+            print("❌ Dropbox authentication failed. Check your DROPBOX_ACCESS_TOKEN")
+            print("💡 Get a token from https://www.dropbox.com/developers/apps")
+            return False
+        except Exception as e:
+            print(f"❌ Error downloading from Dropbox: {str(e)}")
+            return False
+
     def _download_from_google_drive(self):
         """Download latest FitNotes file from Google Drive"""
         try:
@@ -428,6 +521,209 @@ class DataUpdater:
                 
         except Exception as e:
             print(f"⚠️  Warning: Could not cleanup old files: {str(e)}")
+
+    def update_fitindex_data(self, auto_confirm: bool = False):
+        """Update FitIndex weight data by processing the latest CSV file"""
+        print("🏃‍♂️ Updating FitIndex data...")
+        
+        try:
+            # Import the FitIndexUpdater from our standalone script
+            import subprocess
+            import sys
+            
+            # Run the standalone FitIndex updater script
+            script_path = os.path.join(os.path.dirname(__file__), 'update_fitindex.py')
+            cmd = [sys.executable, script_path]
+            
+            if auto_confirm:
+                cmd.append('--auto')
+                
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            
+            if result.returncode == 0:
+                print("✅ FitIndex data updated successfully!")
+                # Show the output from the script
+                for line in result.stdout.split('\n'):
+                    if line.strip() and not line.startswith('Loading .env'):
+                        print(f"   {line}")
+            else:
+                print("❌ FitIndex update failed")
+                if result.stderr:
+                    print(f"Error: {result.stderr}")
+                    
+        except Exception as e:
+            print(f"❌ Error running FitIndex updater: {str(e)}")
+
+    def update_myfitnesspal_data(self, days_back: int = 7, force_update: bool = False, fill_gaps: bool = False):
+        """Update MyFitnessPal nutrition data using browser cookies"""
+        
+        if not MYFITNESSPAL_AVAILABLE:
+            print("❌ MyFitnessPal library not available. Install with: pip install myfitnesspal")
+            return
+            
+        print(f"🥗 Updating MyFitnessPal data (last {days_back} days)...")
+        
+        try:
+            # Connect to MyFitnessPal using browser cookies
+            print("🔐 Connecting to MyFitnessPal (using browser cookies)...")
+            client = myfitnesspal.Client()
+            print("✅ Successfully authenticated")
+            
+            # Determine date range
+            end_date = datetime.now().date()
+            start_date = end_date - timedelta(days=days_back)
+            
+            # Load existing cached data
+            existing_data = self._load_existing_myfitnesspal_data()
+            existing_dates = set()
+            if not existing_data.empty:
+                existing_dates = set(pd.to_datetime(existing_data['Date']).dt.date)
+                print(f"📁 Found {len(existing_data)} cached MyFitnessPal records")
+            
+            # Determine which dates need updating
+            if fill_gaps:
+                # Fill gaps mode: extend range to cover all missing historical data
+                if existing_dates:
+                    earliest_cached = min(pd.to_datetime(existing_data['Date']).dt.date)
+                    historical_start = earliest_cached - timedelta(days=days_back)
+                    print(f"🔍 Fill gaps mode: checking from {historical_start} to {end_date}")
+                    
+                    dates_to_fetch = []
+                    current_date = historical_start
+                    while current_date <= end_date:
+                        if current_date not in existing_dates:
+                            dates_to_fetch.append(current_date)
+                        current_date += timedelta(days=1)
+                        
+                    if dates_to_fetch:
+                        print(f"📋 Found {len(dates_to_fetch)} missing dates to fetch")
+                else:
+                    print("📋 No existing cache - fetching full historical range")
+                    dates_to_fetch = []
+                    current_date = start_date
+                    while current_date <= end_date:
+                        dates_to_fetch.append(current_date)
+                        current_date += timedelta(days=1)
+            else:
+                # Normal mode: only fetch requested range with smart updates
+                current_date = start_date
+                dates_to_fetch = []
+                
+                while current_date <= end_date:
+                    # Always update today and yesterday (data might change)
+                    recent_threshold = end_date - timedelta(days=1)
+                    
+                    if force_update or current_date not in existing_dates or current_date >= recent_threshold:
+                        dates_to_fetch.append(current_date)
+                        
+                    current_date += timedelta(days=1)
+                
+            if not dates_to_fetch:
+                print("✅ All MyFitnessPal data is up to date")
+                return
+                
+            print(f"📅 Fetching {len(dates_to_fetch)} days: {dates_to_fetch[0]} to {dates_to_fetch[-1]}")
+            
+            # Fetch new data
+            new_records = []
+            for i, date in enumerate(dates_to_fetch):
+                print(f"📊 Processing {date.strftime('%Y-%m-%d')} ({i+1}/{len(dates_to_fetch)})...", end=' ')
+                
+                try:
+                    day = client.get_date(date.year, date.month, date.day)
+                    
+                    if day:
+                        # Extract nutrition totals
+                        totals = day.totals
+                        
+                        record = {
+                            'Date': date.strftime('%Y-%m-%d'),
+                            'Calories': totals.get('calories', 0),
+                            'Carbohydrates': totals.get('carbohydrates', 0),
+                            'Fat': totals.get('fat', 0),
+                            'Protein': totals.get('protein', 0),
+                            'Sodium': totals.get('sodium', 0),
+                            'Sugar': totals.get('sugar', 0),
+                            'Fiber': totals.get('fiber', 0),
+                            'Cholesterol': totals.get('cholesterol', 0),
+                            'Potassium': totals.get('potassium', 0),
+                            'VitaminA': totals.get('vitamin_a', 0),
+                            'VitaminC': totals.get('vitamin_c', 0),
+                            'Calcium': totals.get('calcium', 0),
+                            'Iron': totals.get('iron', 0),
+                            'FetchedAt': datetime.now().isoformat()
+                        }
+                        new_records.append(record)
+                        print("✅")
+                    else:
+                        print("❌ No data")
+                        
+                except Exception as e:
+                    print(f"❌ Error: {str(e)}")
+                    
+                # Add delay to avoid rate limiting
+                if i > 0 and i % 5 == 0:
+                    print(f"⏸️  Brief pause after {i} requests...")
+                    import time
+                    time.sleep(2)
+                    
+            if new_records:
+                # Convert to DataFrame
+                new_df = pd.DataFrame(new_records)
+                
+                # Merge with existing data
+                if not existing_data.empty:
+                    # Remove existing records for dates we're updating
+                    existing_dates_to_remove = {record['Date'] for record in new_records}
+                    existing_data_filtered = existing_data[
+                        ~existing_data['Date'].isin(existing_dates_to_remove)
+                    ]
+                    combined_df = pd.concat([existing_data_filtered, new_df], ignore_index=True)
+                else:
+                    combined_df = new_df
+                    
+                # Sort by date and save
+                combined_df = combined_df.sort_values('Date')
+                self._save_myfitnesspal_data(combined_df)
+                
+                print(f"💾 Saved {len(new_records)} new records, total: {len(combined_df)}")
+            else:
+                print("⚠️  No new data fetched")
+                
+        except Exception as e:
+            print(f"❌ Error updating MyFitnessPal data: {str(e)}")
+            print("💡 Make sure you're logged into MyFitnessPal in your browser")
+            
+    def _load_existing_myfitnesspal_data(self) -> pd.DataFrame:
+        """Load existing cached MyFitnessPal data"""
+        cache_file = f"{self.myfitnesspal_cache_dir}/nutrition_data.csv"
+        
+        if os.path.exists(cache_file):
+            try:
+                return pd.read_csv(cache_file)
+            except Exception as e:
+                print(f"⚠️  Error reading cached nutrition data: {str(e)}")
+                
+        return pd.DataFrame()
+        
+    def _save_myfitnesspal_data(self, df: pd.DataFrame):
+        """Save MyFitnessPal data to cache"""
+        cache_file = f"{self.myfitnesspal_cache_dir}/nutrition_data.csv"
+        df.to_csv(cache_file, index=False)
+        
+        # Also save metadata
+        metadata = {
+            'last_updated': datetime.now().isoformat(),
+            'total_records': len(df),
+            'date_range': {
+                'start': df['Date'].min() if not df.empty else None,
+                'end': df['Date'].max() if not df.empty else None
+            }
+        }
+        
+        metadata_file = f"{self.myfitnesspal_cache_dir}/metadata.json"
+        with open(metadata_file, 'w') as f:
+            json.dump(metadata, f, indent=2)
             
     def _load_existing_garmin_data(self) -> pd.DataFrame:
         """Load existing cached Garmin data"""
@@ -492,12 +788,27 @@ class DataUpdater:
         else:
             print("💪 FitNotes data: No export files found")
             
+        # MyFitnessPal cache info
+        myfitnesspal_data = self._load_existing_myfitnesspal_data()
+        if not myfitnesspal_data.empty:
+            print(f"🥗 MyFitnessPal data: {len(myfitnesspal_data)} records")
+            print(f"   Date range: {myfitnesspal_data['Date'].min()} to {myfitnesspal_data['Date'].max()}")
+            
+            metadata_file = f"{self.myfitnesspal_cache_dir}/metadata.json"
+            if os.path.exists(metadata_file):
+                with open(metadata_file, 'r') as f:
+                    metadata = json.load(f)
+                    last_updated = datetime.fromisoformat(metadata['last_updated'])
+                    print(f"   Last updated: {last_updated.strftime('%Y-%m-%d %H:%M:%S')}")
+        else:
+            print("🥗 MyFitnessPal data: No cached data")
+            
         print()
 
 
 def main():
     parser = argparse.ArgumentParser(description="Update fitness data from various sources")
-    parser.add_argument("--source", choices=["garmin", "fitnotes", "all"], default="all", 
+    parser.add_argument("--source", choices=["garmin", "fitnotes", "fitindex", "myfitnesspal", "all"], default="all", 
                        help="Data source to update")
     parser.add_argument("--days", type=int, default=7, 
                        help="Number of days to fetch (default: 7)")
@@ -526,6 +837,12 @@ def main():
         
     if args.source in ["fitnotes", "all"]:
         updater.update_fitnotes_data(manual_mode=not args.auto)
+        
+    if args.source in ["fitindex", "all"]:
+        updater.update_fitindex_data(auto_confirm=args.auto)
+        
+    if args.source in ["myfitnesspal", "all"]:
+        updater.update_myfitnesspal_data(days_back=args.days, force_update=args.force, fill_gaps=args.fill_gaps)
         
     print("\n✅ Update complete!")
     print("💡 Run with --info to see cache status")

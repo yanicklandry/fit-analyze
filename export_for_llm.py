@@ -71,14 +71,46 @@ def create_unified_daily_summary(analyzer: FitnessAnalyzer, days_back: int = 90)
         summary_df = summary_df.merge(activity_daily, left_on='DateOnly', right_index=True, how='left')
         summary_df.drop('DateOnly', axis=1, inplace=True)
     
+    # Nutrition data (MyFitnessPal)
+    if not analyzer.nutrition_data.empty:
+        # Convert datetime to date for proper grouping
+        nutrition_data_copy = analyzer.nutrition_data.copy()
+        nutrition_data_copy['DateOnly'] = pd.to_datetime(nutrition_data_copy['Date']).dt.date
+        nutrition_daily = nutrition_data_copy.groupby('DateOnly').agg({
+            'Calories': 'sum',
+            'Protein': 'sum',
+            'Carbohydrates': 'sum',
+            'Fat': 'sum',
+            'Fiber': 'sum',
+            'Sugar': 'sum',
+            'Sodium': 'sum'
+        }).round(1)
+        # Use same date format for matching
+        summary_df['DateOnly'] = pd.to_datetime(summary_df['Date']).dt.date
+        summary_df = summary_df.merge(nutrition_daily, left_on='DateOnly', right_index=True, how='left')
+        summary_df.drop('DateOnly', axis=1, inplace=True)
+    
     # Add derived metrics
     summary_df['WeightChange_7d'] = summary_df['Weight(kg)'].diff(7).round(2)
     summary_df['StepsGoalAchieved'] = (summary_df['TotalSteps'] / 6200 * 100).round(1)  # Using 6200 as default goal
-    summary_df['CalorieDeficit'] = (2200 - summary_df['TotalCalories']).fillna(0).round(0)  # Assuming 2200 maintenance
+    
+    # Nutrition-based calculations (use nutrition calories if available, otherwise activity calories)
+    if 'Calories' in summary_df.columns:
+        # Use nutrition data for calorie deficit calculation
+        summary_df['CalorieDeficit'] = (2200 - summary_df['Calories']).fillna(0).round(0)
+        
+        # Add macro ratios
+        summary_df['ProteinPercent'] = ((summary_df['Protein'] * 4) / summary_df['Calories'] * 100).round(1)
+        summary_df['CarbPercent'] = ((summary_df['Carbohydrates'] * 4) / summary_df['Calories'] * 100).round(1)
+        summary_df['FatPercent'] = ((summary_df['Fat'] * 9) / summary_df['Calories'] * 100).round(1)
+    else:
+        # Fallback to activity-based calorie deficit
+        summary_df['CalorieDeficit'] = (2200 - summary_df['TotalCalories']).fillna(0).round(0)
     
     # Fill missing values with 0 for numeric columns, keep NaN for weight/BMI
     numeric_cols = ['ExerciseCount', 'TotalReps', 'AvgWeight', 'WorkoutDuration', 
-                   'TotalSteps', 'TotalCalories', 'TotalDistance', 'ActiveMinutes']
+                   'TotalSteps', 'TotalCalories', 'TotalDistance', 'ActiveMinutes',
+                   'Calories', 'Protein', 'Carbohydrates', 'Fat', 'Fiber', 'Sugar', 'Sodium']
     for col in numeric_cols:
         if col in summary_df.columns:
             summary_df[col] = summary_df[col].fillna(0)
@@ -122,7 +154,9 @@ def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", d
         'Date', 'DayOfWeek', 'IsWeekend',
         'Weight(kg)', 'BMI', 'WeightChange_7d',
         'TotalSteps', 'StepsGoalAchieved', 'TotalDistance', 'ActiveMinutes',
-        'TotalCalories', 'CalorieDeficit',
+        'TotalCalories', 'Calories', 'CalorieDeficit',
+        'Protein', 'ProteinPercent', 'Carbohydrates', 'CarbPercent', 'Fat', 'FatPercent',
+        'Fiber', 'Sugar', 'Sodium',
         'ExerciseCount', 'TotalReps', 'AvgWeight', 'WorkoutDuration'
     ]
     
@@ -140,6 +174,8 @@ def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", d
     print(f"   Weight measurements: {summary_df['Weight(kg)'].notna().sum()}/{len(summary_df)} days")
     print(f"   Activity data: {summary_df['TotalSteps'].gt(0).sum()}/{len(summary_df)} days")
     print(f"   Workout sessions: {summary_df['ExerciseCount'].gt(0).sum()}/{len(summary_df)} days")
+    if 'Calories' in summary_df.columns:
+        print(f"   Nutrition data: {summary_df['Calories'].gt(0).sum()}/{len(summary_df)} days")
     
     # Show sample data
     print(f"\n📋 Sample data (last 5 days):")

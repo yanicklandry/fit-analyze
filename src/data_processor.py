@@ -161,6 +161,53 @@ class PrivacyProtectedProcessor:
             
         print("     💡 Run 'python update_data.py --source garmin' to fetch Garmin data")
         return pd.DataFrame()
+    
+    def _process_myfitnesspal_data(self, days_back: int = 30) -> pd.DataFrame:
+        """Process MyFitnessPal nutrition data from cache"""
+        nutrition_cache_file = f"{self.data_dir}/myfitnesspal/nutrition_data.csv"
+        
+        # Try to load cached data
+        if os.path.exists(nutrition_cache_file):
+            try:
+                cached_df = pd.read_csv(nutrition_cache_file)
+                cached_df['Date'] = pd.to_datetime(cached_df['Date']).dt.date
+                
+                # Filter to requested date range
+                end_date = datetime.now().date()
+                start_date = end_date - timedelta(days=days_back)
+                
+                filtered_df = cached_df[
+                    (cached_df['Date'] >= start_date) & 
+                    (cached_df['Date'] <= end_date)
+                ].copy()
+                
+                if not filtered_df.empty:
+                    # Convert cached format to expected format
+                    processed_df = pd.DataFrame({
+                        'Date': filtered_df['Date'],
+                        'Calories': filtered_df['Calories'].fillna(0),
+                        'Protein': filtered_df['Protein'].fillna(0),
+                        'Carbohydrates': filtered_df['Carbohydrates'].fillna(0),
+                        'Fat': filtered_df['Fat'].fillna(0),
+                        'Fiber': filtered_df['Fiber'].fillna(0),
+                        'Sugar': filtered_df['Sugar'].fillna(0),
+                        'Sodium': filtered_df['Sodium'].fillna(0)
+                    })
+                    
+                    print(f"     📁 Loaded {len(processed_df)} records from cache")
+                    print(f"     💡 To update nutrition data, run: python update_data.py --source myfitnesspal")
+                    return processed_df
+                else:
+                    print(f"     ⚠️  No cached nutrition data for requested date range ({start_date} to {end_date})")
+                    
+            except Exception as e:
+                print(f"     ❌ Error reading cached nutrition data: {str(e)}")
+                
+        else:
+            print("     ⚠️  No MyFitnessPal cache found.")
+            
+        print("     💡 Run 'python update_data.py --source myfitnesspal' to fetch nutrition data")
+        return pd.DataFrame()
 
 
 class FitnessAnalyzer:
@@ -172,6 +219,7 @@ class FitnessAnalyzer:
         self.workout_data = None
         self.activity_data = None
         self.garmin_data = None
+        self.nutrition_data = None
         
     def load_data(self):
         """Load all processed data"""
@@ -184,12 +232,84 @@ class FitnessAnalyzer:
         print(f"     Found {len(self.workout_data)} workout records")
         
         print("  📱 Loading Google Fit data...")
-        self.activity_data = self.processor._process_google_fit_data()
-        print(f"     Found {len(self.activity_data)} activity records")
+        google_fit_data = self.processor._process_google_fit_data()
+        print(f"     Found {len(google_fit_data)} Google Fit records")
         
         print("  ⌚ Loading Garmin data...")
         self.garmin_data = self.processor._process_garmin_data()
         print(f"     Found {len(self.garmin_data)} Garmin records")
+        
+        # Merge Garmin and Google Fit data intelligently
+        self.activity_data = self._merge_activity_data(self.garmin_data, google_fit_data)
+        
+        print("  🥗 Loading MyFitnessPal data...")
+        self.nutrition_data = self.processor._process_myfitnesspal_data()
+        print(f"     Found {len(self.nutrition_data)} nutrition records")
+    
+    def _merge_activity_data(self, garmin_data: pd.DataFrame, google_fit_data: pd.DataFrame) -> pd.DataFrame:
+        """Intelligently merge Garmin and Google Fit data, prioritizing Garmin but filling gaps with Google Fit"""
+        
+        if garmin_data.empty and google_fit_data.empty:
+            print("     ⚠️  No activity data from either source")
+            return pd.DataFrame()
+        
+        if garmin_data.empty:
+            print("     💡 Using Google Fit data as primary activity source")
+            return google_fit_data
+        
+        if google_fit_data.empty:
+            print("     💡 Using Garmin data as primary activity source")
+            return garmin_data
+        
+        # Both data sources available - merge intelligently
+        print("     🔄 Merging Garmin and Google Fit data...")
+        
+        # Ensure both have Date columns as datetime for merging
+        garmin_dates = pd.to_datetime(garmin_data['Date']).dt.date
+        google_fit_dates = pd.to_datetime(google_fit_data['Date']).dt.date
+        
+        # Start with Garmin data as base (higher priority)
+        merged_data = garmin_data.copy()
+        merged_data['Date'] = garmin_dates
+        merged_data['DataSource'] = 'Garmin'
+        
+        # Find dates missing in Garmin but available in Google Fit
+        garmin_date_set = set(garmin_dates)
+        google_fit_missing = google_fit_data[~google_fit_dates.isin(garmin_date_set)].copy()
+        
+        if not google_fit_missing.empty:
+            # Prepare Google Fit data to match Garmin format
+            google_fit_missing = google_fit_missing.copy()
+            google_fit_missing['Date'] = pd.to_datetime(google_fit_missing['Date']).dt.date
+            google_fit_missing['DataSource'] = 'Google Fit'
+            
+            # Map Google Fit columns to Garmin format
+            google_fit_mapped = pd.DataFrame({
+                'Date': google_fit_missing['Date'],
+                'TotalSteps': google_fit_missing['TotalSteps'],
+                'StepsGoal': 0,  # Google Fit doesn't have goals in our current format
+                'TotalCalories': google_fit_missing['TotalCalories'],
+                'ActiveCalories': 0,  # Not available from Google Fit
+                'TotalDistance': google_fit_missing['TotalDistance'] / 1000,  # Convert m to km
+                'ActiveMinutes': google_fit_missing['ActiveMinutes'],
+                'DataSource': 'Google Fit'
+            })
+            
+            # Append missing dates from Google Fit
+            merged_data = pd.concat([merged_data, google_fit_mapped], ignore_index=True)
+            
+            gap_days = len(google_fit_missing)
+            print(f"     📈 Filled {gap_days} missing days with Google Fit data")
+        
+        # Sort by date and return
+        merged_data = merged_data.sort_values('Date').reset_index(drop=True)
+        
+        garmin_days = len(merged_data[merged_data['DataSource'] == 'Garmin'])
+        google_fit_days = len(merged_data[merged_data['DataSource'] == 'Google Fit'])
+        
+        print(f"     💡 Final activity data: {garmin_days} Garmin days + {google_fit_days} Google Fit days = {len(merged_data)} total")
+        
+        return merged_data
         
     def get_current_status(self) -> Dict:
         """Assess current fitness status for 43-year-old health goals"""

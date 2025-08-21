@@ -11,13 +11,16 @@ scikit-learn = "*"
 python-dateutil = "*"
 requests = "*"
 beautifulsoup4 = "*"
-selenium = "*"
 schedule = "*"
 garminconnect = "*"
 python-dotenv = "*"
 google-api-python-client = "*"
 google-auth = "*"
 google-auth-oauthlib = "*"
+myfitnesspal = "*"
+fastapi = "*"
+uvicorn = "*"
+dropbox = "*"
 
 [dev-packages]
 

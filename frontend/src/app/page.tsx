@@ -1,0 +1,682 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { 
+  Layout, 
+  Card, 
+  Select, 
+  Row, 
+  Col, 
+  Statistic, 
+  Progress,
+  Table,
+  Typography,
+  Spin,
+  message,
+  DatePicker,
+  Space,
+  Button,
+  Modal,
+  Form,
+  InputNumber
+} from 'antd';
+import {
+  TrophyOutlined,
+  HeartOutlined,
+  FireOutlined,
+  ThunderboltOutlined,
+  SettingOutlined,
+  CalendarOutlined
+} from '@ant-design/icons';
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  BarChart,
+  Bar
+} from 'recharts';
+import axios from 'axios';
+import dayjs from 'dayjs';
+import Link from 'next/link';
+
+const { Header, Content } = Layout;
+const { Title } = Typography;
+const { RangePicker } = DatePicker;
+
+interface FitnessData {
+  period: string;
+  weight_data: any[];
+  workout_data: any[];
+  activity_data: any[];
+  nutrition_data: any[];
+  goals: {
+    weekly_workouts: number;
+    daily_calories: number;
+    daily_protein: number;
+    daily_carbs: number;
+    daily_fat: number;
+  };
+  summary: {
+    weight?: {
+      current: number;
+      change: number;
+      trend: string;
+    };
+    workouts?: {
+      total_days: number;
+      goal_achievement: number;
+      categories: string[];
+    };
+    activity?: {
+      avg_steps: number;
+      avg_calories: number;
+      total_distance: number;
+    };
+    nutrition?: {
+      avg_calories: number;
+      avg_protein: number;
+      avg_carbs: number;
+      avg_fat: number;
+      calorie_goal_achievement: number;
+      protein_goal_achievement: number;
+      carbs_goal_achievement: number;
+      fat_goal_achievement: number;
+    };
+  };
+}
+
+export default function Dashboard() {
+  const [period, setPeriod] = useState<string>('week');
+  const [customDateRange, setCustomDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null);
+  const [data, setData] = useState<FitnessData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [useCustomRange, setUseCustomRange] = useState(false);
+  const [goalsModalVisible, setGoalsModalVisible] = useState(false);
+  const [form] = Form.useForm();
+
+  const fetchData = async (selectedPeriod: string, startDate?: string, endDate?: string) => {
+    setLoading(true);
+    try {
+      let url = `http://localhost:8000/data/${selectedPeriod}`;
+      if (startDate && endDate && useCustomRange) {
+        url += `?start_date=${startDate}&end_date=${endDate}`;
+      }
+      const response = await axios.get(url);
+      setData(response.data);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+      message.error('Failed to fetch fitness data. Make sure the API server is running.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (useCustomRange && customDateRange) {
+      const startDate = customDateRange[0].format('YYYY-MM-DD');
+      const endDate = customDateRange[1].format('YYYY-MM-DD');
+      fetchData('custom', startDate, endDate);
+    } else {
+      fetchData(period);
+    }
+  }, [period, customDateRange, useCustomRange]);
+
+  const handlePeriodChange = (value: string) => {
+    setPeriod(value);
+    setUseCustomRange(false);
+    setCustomDateRange(null);
+  };
+
+  const handleDateRangeChange = (dates: any) => {
+    if (dates && dates.length === 2) {
+      setCustomDateRange([dates[0], dates[1]]);
+      setUseCustomRange(true);
+    } else {
+      setCustomDateRange(null);
+      setUseCustomRange(false);
+    }
+  };
+
+  const handleQuickDateSelect = (days: number) => {
+    const endDate = dayjs();
+    const startDate = endDate.subtract(days, 'day');
+    setCustomDateRange([startDate, endDate]);
+    setUseCustomRange(true);
+  };
+
+  const handleSaveGoals = async (values: any) => {
+    try {
+      await axios.post('http://localhost:8000/goals', values);
+      message.success('Goals updated successfully!');
+      setGoalsModalVisible(false);
+      // Refresh data to show updated goals
+      if (useCustomRange && customDateRange) {
+        const startDate = customDateRange[0].format('YYYY-MM-DD');
+        const endDate = customDateRange[1].format('YYYY-MM-DD');
+        fetchData('custom', startDate, endDate);
+      } else {
+        fetchData(period);
+      }
+    } catch (error) {
+      console.error('Error saving goals:', error);
+      message.error('Failed to save goals. Please try again.');
+    }
+  };
+
+  const openGoalsModal = () => {
+    if (data?.goals) {
+      form.setFieldsValue(data.goals);
+    }
+    setGoalsModalVisible(true);
+  };
+
+  const interpolateValue = (prevValue: number, nextValue: number, steps: number, currentStep: number): number => {
+    const diff = nextValue - prevValue;
+    return prevValue + (diff / (steps + 1)) * currentStep;
+  };
+
+  const formatChartData = (rawData: any[], dateField: string, valueField: string) => {
+    if (rawData.length === 0) return [];
+    
+    // Sort data by date
+    const sortedData = rawData.sort((a, b) => new Date(a[dateField]).getTime() - new Date(b[dateField]).getTime());
+    
+    // Create a complete date range
+    const startDate = new Date(sortedData[0][dateField]);
+    const endDate = new Date(sortedData[sortedData.length - 1][dateField]);
+    const dateMap = new Map();
+    
+    // Map existing data
+    sortedData.forEach(item => {
+      const dateStr = new Date(item[dateField]).toDateString();
+      dateMap.set(dateStr, {
+        date: new Date(item[dateField]).toLocaleDateString(),
+        value: item[valueField],
+        interpolated_value: null,
+        isInterpolated: false,
+        ...item
+      });
+    });
+    
+    const result = [];
+    let currentDate = new Date(startDate);
+    
+    while (currentDate <= endDate) {
+      const dateStr = currentDate.toDateString();
+      const dateFormatted = currentDate.toLocaleDateString();
+      
+      if (dateMap.has(dateStr)) {
+        result.push(dateMap.get(dateStr));
+      } else {
+        // Find surrounding data points for interpolation
+        let prevPoint = null;
+        let nextPoint = null;
+        
+        // Look for previous point
+        for (let i = result.length - 1; i >= 0; i--) {
+          if (result[i].value != null && !result[i].isInterpolated) {
+            prevPoint = result[i];
+            break;
+          }
+        }
+        
+        // Look for next point
+        for (const [key, value] of dateMap) {
+          if (new Date(key) > currentDate && value.value != null) {
+            nextPoint = value;
+            break;
+          }
+        }
+        
+        let interpolatedValue = null;
+        if (prevPoint && nextPoint) {
+          const prevDate = new Date(prevPoint.date);
+          const nextDate = new Date(nextPoint.date);
+          const daysBetween = Math.ceil((nextDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24));
+          const daysSincePrev = Math.ceil((currentDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24));
+          
+          if (daysBetween > 0) {
+            interpolatedValue = interpolateValue(prevPoint.value, nextPoint.value, daysBetween - 1, daysSincePrev - 1);
+          }
+        }
+        
+        result.push({
+          date: dateFormatted,
+          value: null,
+          interpolated_value: interpolatedValue,
+          isInterpolated: interpolatedValue !== null,
+          [dateField]: currentDate.toISOString().split('T')[0],
+          [valueField]: null
+        });
+      }
+      
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+    
+    return result;
+  };
+
+  if (loading) {
+    return (
+      <Layout style={{ minHeight: '100vh' }}>
+        <Content style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <Spin size="large" />
+        </Content>
+      </Layout>
+    );
+  }
+
+  return (
+    <Layout style={{ minHeight: '100vh', backgroundColor: '#f5f5f5' }}>
+      <Header style={{ backgroundColor: '#fff', padding: '0 24px', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '100%' }}>
+          <Title level={3} style={{ margin: 0, color: '#1890ff' }}>
+            🏃‍♂️ Fitness Dashboard
+          </Title>
+          <Space size="middle">
+            <Select
+              value={useCustomRange ? 'custom' : period}
+              onChange={handlePeriodChange}
+              style={{ width: 150 }}
+              options={[
+                { label: 'Today', value: 'day' },
+                { label: 'Last Week', value: 'week' },
+                { label: 'Last Month', value: 'month' },
+                { label: 'Last Year', value: 'year' },
+                { label: 'All Time', value: 'all' },
+                { label: 'Custom Range', value: 'custom', disabled: true }
+              ]}
+            />
+            <RangePicker
+              value={customDateRange}
+              onChange={handleDateRangeChange}
+              style={{ width: 250 }}
+              placeholder={['Start Date', 'End Date']}
+            />
+            <Space size="small">
+              <Button size="small" onClick={() => handleQuickDateSelect(7)}>
+                Last 7 Days
+              </Button>
+              <Button size="small" onClick={() => handleQuickDateSelect(30)}>
+                Last 30 Days
+              </Button>
+              <Button size="small" onClick={() => handleQuickDateSelect(90)}>
+                Last 90 Days
+              </Button>
+            </Space>
+            <Link href="/daily">
+              <Button 
+                icon={<CalendarOutlined />} 
+                type="default"
+                size="middle"
+              >
+                Daily View
+              </Button>
+            </Link>
+            <Button 
+              icon={<SettingOutlined />} 
+              onClick={openGoalsModal}
+              type="primary"
+              size="middle"
+            >
+              Edit Goals
+            </Button>
+          </Space>
+        </div>
+      </Header>
+
+      <Content style={{ padding: '24px', margin: 0 }}>
+        {data && (
+          <>
+            {/* Summary Cards */}
+            <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
+              {data.summary.weight && (
+                <Col xs={24} sm={12} md={6}>
+                  <Card>
+                    <Statistic
+                      title="Current Weight"
+                      value={data.summary.weight.current}
+                      suffix="kg"
+                      prefix={<HeartOutlined />}
+                      valueStyle={{ color: data.summary.weight.trend === 'decreasing' ? '#3f8600' : '#cf1322' }}
+                    />
+                    <div style={{ marginTop: 8 }}>
+                      Change: {data.summary.weight.change > 0 ? '+' : ''}{data.summary.weight.change.toFixed(1)} kg
+                    </div>
+                  </Card>
+                </Col>
+              )}
+
+              {data.summary.workouts && (
+                <Col xs={24} sm={12} md={6}>
+                  <Card>
+                    <Statistic
+                      title="Workout Goal"
+                      value={Math.round(data.summary.workouts.goal_achievement)}
+                      suffix="%"
+                      prefix={<TrophyOutlined />}
+                      valueStyle={{ color: data.summary.workouts.goal_achievement >= 100 ? '#3f8600' : '#faad14' }}
+                    />
+                    <Progress 
+                      percent={Math.min(100, Math.round(data.summary.workouts.goal_achievement))} 
+                      size="small" 
+                      style={{ marginTop: 8 }}
+                    />
+                  </Card>
+                </Col>
+              )}
+
+              {data.summary.activity && (
+                <Col xs={24} sm={12} md={6}>
+                  <Card>
+                    <Statistic
+                      title="Avg Daily Steps"
+                      value={data.summary.activity.avg_steps}
+                      prefix={<ThunderboltOutlined />}
+                      valueStyle={{ color: '#1890ff' }}
+                    />
+                    <div style={{ marginTop: 8 }}>
+                      Calories: {data.summary.activity.avg_calories}
+                    </div>
+                  </Card>
+                </Col>
+              )}
+
+              {data.summary.nutrition && (
+                <Col xs={24} sm={12} md={6}>
+                  <Card>
+                    <Statistic
+                      title="Calorie Goal"
+                      value={Math.round(data.summary.nutrition.calorie_goal_achievement)}
+                      suffix="%"
+                      prefix={<FireOutlined />}
+                      valueStyle={{ color: '#722ed1' }}
+                    />
+                    <Progress 
+                      percent={Math.min(100, Math.round(data.summary.nutrition.calorie_goal_achievement))} 
+                      size="small" 
+                      style={{ marginTop: 8 }}
+                    />
+                  </Card>
+                </Col>
+              )}
+            </Row>
+
+            {/* Charts Row */}
+            <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
+              {/* Weight Chart */}
+              {data.weight_data.length > 0 && (
+                <Col xs={24} lg={12}>
+                  <Card title="Weight Trend">
+                    <ResponsiveContainer width="100%" height={300}>
+                      <LineChart data={formatChartData(data.weight_data, 'Date', 'Weight(kg)')}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="date" />
+                        <YAxis />
+                        <Tooltip 
+                          formatter={(value, name) => {
+                            if (name === 'Weight (estimated)') {
+                              return [`${value?.toFixed(1)} kg (estimated)`, 'Weight'];
+                            }
+                            return [`${value} kg`, name];
+                          }}
+                        />
+                        <Legend />
+                        <Line 
+                          type="monotone" 
+                          dataKey="value" 
+                          stroke="#8884d8" 
+                          name="Weight (kg)"
+                          connectNulls={false}
+                          dot={{ fill: "#8884d8", r: 4 }}
+                        />
+                        <Line 
+                          type="monotone" 
+                          dataKey="interpolated_value" 
+                          stroke="#8884d8" 
+                          strokeDasharray="5 5"
+                          name="Weight (estimated)"
+                          connectNulls={false}
+                          dot={{ fill: "#8884d8", r: 3, stroke: "#8884d8", strokeWidth: 2, strokeDasharray: "2 2" }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </Card>
+                </Col>
+              )}
+
+              {/* Activity Chart */}
+              {data.activity_data.length > 0 && (
+                <Col xs={24} lg={12}>
+                  <Card title="Daily Steps">
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart data={formatChartData(data.activity_data, 'Date', 'Steps')}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="date" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="value" fill="#82ca9d" name="Steps" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </Card>
+                </Col>
+              )}
+            </Row>
+
+            {/* Nutrition Charts */}
+            {data.nutrition_data.length > 0 && (
+              <Row gutter={[16, 16]} style={{ marginBottom: '24px' }}>
+                <Col xs={24} lg={12}>
+                  <Card title="Daily Calories">
+                    <ResponsiveContainer width="100%" height={300}>
+                      <LineChart data={formatChartData(data.nutrition_data, 'Date', 'Calories')}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="date" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Line type="monotone" dataKey="value" stroke="#ff7300" name="Calories" />
+                        <Line type="monotone" dataKey={() => data.goals.daily_calories} stroke="#ff0000" strokeDasharray="5 5" name="Goal" />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </Card>
+                </Col>
+
+                <Col xs={24} lg={12}>
+                  <Card title="Macronutrients">
+                    <ResponsiveContainer width="100%" height={300}>
+                      <LineChart data={data.nutrition_data.map(item => ({
+                        date: new Date(item.Date).toLocaleDateString(),
+                        protein: item.Protein,
+                        carbs: item.Carbohydrates,
+                        fat: item.Fat
+                      }))}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="date" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Line type="monotone" dataKey="protein" stroke="#8884d8" name="Protein (g)" />
+                        <Line type="monotone" dataKey="carbs" stroke="#82ca9d" name="Carbs (g)" />
+                        <Line type="monotone" dataKey="fat" stroke="#ffc658" name="Fat (g)" />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </Card>
+                </Col>
+              </Row>
+            )}
+
+            {/* Nutrition Goals Progress */}
+            {data.summary.nutrition && (
+              <Row gutter={[16, 16]}>
+                <Col span={24}>
+                  <Card title="Nutrition Goals Achievement">
+                    <Row gutter={[16, 16]}>
+                      <Col xs={24} md={6}>
+                        <div style={{ textAlign: 'center' }}>
+                          <Progress
+                            type="circle"
+                            percent={Math.round(data.summary.nutrition.calorie_goal_achievement)}
+                            format={percent => `${Math.round(percent || 0)}%`}
+                            strokeColor="#ff7300"
+                          />
+                          <div style={{ marginTop: 8, fontWeight: 'bold' }}>Calories</div>
+                          <div>{Math.round(data.summary.nutrition.avg_calories)} / {data.goals.daily_calories}</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={6}>
+                        <div style={{ textAlign: 'center' }}>
+                          <Progress
+                            type="circle"
+                            percent={Math.round(data.summary.nutrition.protein_goal_achievement)}
+                            format={percent => `${Math.round(percent || 0)}%`}
+                            strokeColor="#8884d8"
+                          />
+                          <div style={{ marginTop: 8, fontWeight: 'bold' }}>Protein</div>
+                          <div>{Math.round(data.summary.nutrition.avg_protein)}g / {data.goals.daily_protein}g</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={6}>
+                        <div style={{ textAlign: 'center' }}>
+                          <Progress
+                            type="circle"
+                            percent={Math.round(data.summary.nutrition.carbs_goal_achievement)}
+                            format={percent => `${Math.round(percent || 0)}%`}
+                            strokeColor="#82ca9d"
+                          />
+                          <div style={{ marginTop: 8, fontWeight: 'bold' }}>Carbs</div>
+                          <div>{Math.round(data.summary.nutrition.avg_carbs)}g / {data.goals.daily_carbs}g</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={6}>
+                        <div style={{ textAlign: 'center' }}>
+                          <Progress
+                            type="circle"
+                            percent={Math.round(data.summary.nutrition.fat_goal_achievement)}
+                            format={percent => `${Math.round(percent || 0)}%`}
+                            strokeColor="#ffc658"
+                          />
+                          <div style={{ marginTop: 8, fontWeight: 'bold' }}>Fat</div>
+                          <div>{Math.round(data.summary.nutrition.avg_fat)}g / {data.goals.daily_fat}g</div>
+                        </div>
+                      </Col>
+                    </Row>
+                  </Card>
+                </Col>
+              </Row>
+            )}
+          </>
+        )}
+      </Content>
+
+      {/* Goals Settings Modal */}
+      <Modal
+        title="Edit Fitness Goals"
+        open={goalsModalVisible}
+        onCancel={() => setGoalsModalVisible(false)}
+        footer={null}
+        width={600}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleSaveGoals}
+          initialValues={data?.goals}
+        >
+          <Row gutter={[16, 16]}>
+            <Col span={12}>
+              <Form.Item
+                label="Weekly Workouts"
+                name="weekly_workouts"
+                rules={[{ required: true, message: 'Please enter weekly workout goal!' }]}
+              >
+                <InputNumber
+                  min={1}
+                  max={14}
+                  style={{ width: '100%' }}
+                  addonAfter="sessions/week"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                label="Daily Calories"
+                name="daily_calories"
+                rules={[{ required: true, message: 'Please enter daily calorie goal!' }]}
+              >
+                <InputNumber
+                  min={1000}
+                  max={5000}
+                  style={{ width: '100%' }}
+                  addonAfter="cal/day"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Protein"
+                name="daily_protein"
+                rules={[{ required: true, message: 'Please enter protein goal!' }]}
+              >
+                <InputNumber
+                  min={50}
+                  max={500}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Carbs"
+                name="daily_carbs"
+                rules={[{ required: true, message: 'Please enter carbs goal!' }]}
+              >
+                <InputNumber
+                  min={50}
+                  max={800}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Fat"
+                name="daily_fat"
+                rules={[{ required: true, message: 'Please enter fat goal!' }]}
+              >
+                <InputNumber
+                  min={20}
+                  max={200}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <div style={{ textAlign: 'right', marginTop: '20px' }}>
+            <Space>
+              <Button onClick={() => setGoalsModalVisible(false)}>
+                Cancel
+              </Button>
+              <Button type="primary" htmlType="submit">
+                Save Goals
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      </Modal>
+    </Layout>
+  );
+}
