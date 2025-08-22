@@ -74,7 +74,7 @@ class PrivacyProtectedProcessor:
         latest_file = sorted(fitnotes_files)[-1]
         workout_file = f"{fitnotes_dir}/{latest_file}"
             
-        df = pd.read_csv(workout_file)
+        df = pd.read_csv(workout_file, on_bad_lines='skip', engine='python')
         df['Date'] = pd.to_datetime(df['Date'])
         
         # FitNotes structure: Each row is one SET

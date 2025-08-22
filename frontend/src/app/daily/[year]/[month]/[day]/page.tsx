@@ -198,7 +198,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
       // Workout data
       if (dayData.workout_data && dayData.workout_data.length > 0) {
         const workouts = dayData.workout_data;
-        const categories = [...new Set(workouts.map((w: any) => w.Category))];
+        const categories = [...new Set(workouts.map((w: any) => w.Category))] as string[];
         const totalExercises = workouts.reduce((sum: number, w: any) => sum + w.ExerciseCount, 0);
         const totalReps = workouts.reduce((sum: number, w: any) => sum + w.TotalReps, 0);
         
@@ -691,7 +691,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                                             <Text strong style={{ fontSize: '16px', marginRight: '8px' }}>
                                               {workout.exercise}
                                             </Text>
-                                            <Tag color="purple" size="small">{workout.category}</Tag>
+                                            <Tag color="purple">{workout.category}</Tag>
                                           </div>
                                           <div style={{ color: '#666', fontSize: '14px', fontFamily: 'monospace' }}>
                                             Sets: {setsList}

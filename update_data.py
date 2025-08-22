@@ -228,9 +228,14 @@ class DataUpdater:
             print(f"❌ Error updating Garmin data: {str(e)}")
             
     def update_fitnotes_data(self, manual_mode: bool = True):
-        """Update FitNotes data from Google Drive export"""
+        """Update FitNotes data from local Dropbox folder or Google Drive export"""
         print("💪 Updating FitNotes data...")
         
+        # First try local Dropbox folder
+        if self._update_from_local_dropbox_fitnotes():
+            return True
+            
+        # Fall back to manual or auto mode
         if manual_mode:
             return self._update_fitnotes_manual()
         else:
@@ -522,12 +527,138 @@ class DataUpdater:
         except Exception as e:
             print(f"⚠️  Warning: Could not cleanup old files: {str(e)}")
 
+    def _update_from_local_dropbox_fitnotes(self):
+        """Update FitNotes data from local Dropbox folder"""
+        dropbox_backup_path = "/Users/yanick/Library/CloudStorage/Dropbox/Yanick-Perso/Sport/FitNotes backup"
+        
+        if not os.path.exists(dropbox_backup_path):
+            return False
+            
+        try:
+            print("📁 Checking local Dropbox folder for FitNotes files...")
+            
+            # Find all FitNotes export files
+            files = os.listdir(dropbox_backup_path)
+            fitnotes_files = [f for f in files if f.startswith('FitNotes_Export_') and f.endswith('.csv')]
+            
+            if not fitnotes_files:
+                print("❌ No FitNotes export files found in Dropbox folder")
+                return False
+                
+            # Get the latest file by modification time
+            latest_file = None
+            latest_time = None
+            
+            for filename in fitnotes_files:
+                file_path = os.path.join(dropbox_backup_path, filename)
+                file_time = os.path.getmtime(file_path)
+                
+                if latest_time is None or file_time > latest_time:
+                    latest_file = filename
+                    latest_time = file_time
+                    
+            if not latest_file:
+                return False
+                
+            # Check if we already have this file
+            source_path = os.path.join(dropbox_backup_path, latest_file)
+            dest_path = os.path.join(self.fitnotes_dir, latest_file)
+            
+            if os.path.exists(dest_path):
+                source_time = os.path.getmtime(source_path)
+                dest_time = os.path.getmtime(dest_path)
+                
+                if dest_time >= source_time:
+                    print(f"✅ FitNotes file {latest_file} is already up to date")
+                    return True
+                    
+            # Copy the latest file
+            print(f"📥 Copying latest FitNotes file: {latest_file}")
+            
+            import shutil
+            shutil.copy2(source_path, dest_path)
+            
+            print(f"✅ Successfully copied {latest_file} to {self.fitnotes_dir}")
+            
+            # Clean up old files
+            self._cleanup_old_fitnotes_files(latest_file)
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error copying from local Dropbox folder: {str(e)}")
+            return False
+
+    def _update_from_local_dropbox_fitindex(self):
+        """Update FitIndex data from local Dropbox folder"""
+        dropbox_backup_path = "/Users/yanick/Library/CloudStorage/Dropbox/Yanick-Perso/Sport/FitNotes backup"
+        
+        if not os.path.exists(dropbox_backup_path):
+            return False
+            
+        try:
+            print("📁 Checking local Dropbox folder for FitIndex files...")
+            
+            # Find all FitIndex export files
+            files = os.listdir(dropbox_backup_path)
+            fitindex_files = [f for f in files if f.startswith('FITINDEX-') and f.endswith('.csv')]
+            
+            if not fitindex_files:
+                print("❌ No FitIndex files found in Dropbox folder")
+                return False
+                
+            # Get the latest file by modification time
+            latest_file = None
+            latest_time = None
+            
+            for filename in fitindex_files:
+                file_path = os.path.join(dropbox_backup_path, filename)
+                file_time = os.path.getmtime(file_path)
+                
+                if latest_time is None or file_time > latest_time:
+                    latest_file = filename
+                    latest_time = file_time
+                    
+            if not latest_file:
+                return False
+                
+            # Check if we already have this file (rename to expected format)
+            source_path = os.path.join(dropbox_backup_path, latest_file)
+            dest_filename = "Measurement Data.csv"  # Expected FitIndex filename
+            dest_path = os.path.join(self.fitindex_dir, dest_filename)
+            
+            if os.path.exists(dest_path):
+                source_time = os.path.getmtime(source_path)
+                dest_time = os.path.getmtime(dest_path)
+                
+                if dest_time >= source_time:
+                    print(f"✅ FitIndex file is already up to date")
+                    return True
+                    
+            # Copy and rename the latest file
+            print(f"📥 Copying latest FitIndex file: {latest_file}")
+            
+            import shutil
+            shutil.copy2(source_path, dest_path)
+            
+            print(f"✅ Successfully copied {latest_file} as {dest_filename} to {self.fitindex_dir}")
+            
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error copying FitIndex from local Dropbox folder: {str(e)}")
+            return False
+
     def update_fitindex_data(self, auto_confirm: bool = False):
-        """Update FitIndex weight data by processing the latest CSV file"""
+        """Update FitIndex weight data from local Dropbox folder or by processing the latest CSV file"""
         print("🏃‍♂️ Updating FitIndex data...")
         
+        # First try local Dropbox folder
+        if self._update_from_local_dropbox_fitindex():
+            return True
+        
         try:
-            # Import the FitIndexUpdater from our standalone script
+            # Fall back to the standalone FitIndex updater script
             import subprocess
             import sys
             

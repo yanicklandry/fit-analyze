@@ -9,7 +9,6 @@ import {
   Col, 
   Statistic, 
   Progress,
-  Table,
   Typography,
   Spin,
   message,
@@ -48,12 +47,43 @@ const { Header, Content } = Layout;
 const { Title } = Typography;
 const { RangePicker } = DatePicker;
 
+interface WeightData {
+  Date: string;
+  'Weight(kg)': number;
+  BMI: number;
+}
+
+interface WorkoutData {
+  Date: string;
+  Category: string;
+  ExerciseCount: number;
+  TotalSets: number;
+  TotalReps: number;
+  AvgWeight: number;
+}
+
+interface ActivityData {
+  Date: string;
+  TotalSteps: number;
+  TotalDistance: number;
+  TotalCalories: number;
+  ActiveMinutes: number;
+}
+
+interface NutritionData {
+  Date: string;
+  Calories: number;
+  Protein: number;
+  Carbs: number;
+  Fat: number;
+}
+
 interface FitnessData {
   period: string;
-  weight_data: any[];
-  workout_data: any[];
-  activity_data: any[];
-  nutrition_data: any[];
+  weight_data: WeightData[];
+  workout_data: WorkoutData[];
+  activity_data: ActivityData[];
+  nutrition_data: NutritionData[];
   goals: {
     weekly_workouts: number;
     daily_calories: number;
@@ -132,7 +162,7 @@ export default function Dashboard() {
     setCustomDateRange(null);
   };
 
-  const handleDateRangeChange = (dates: any) => {
+  const handleDateRangeChange = (dates: [any, any] | null) => {
     if (dates && dates.length === 2) {
       setCustomDateRange([dates[0], dates[1]]);
       setUseCustomRange(true);
@@ -149,7 +179,7 @@ export default function Dashboard() {
     setUseCustomRange(true);
   };
 
-  const handleSaveGoals = async (values: any) => {
+  const handleSaveGoals = async (values: { weekly_workouts: number; daily_calories: number; daily_protein: number; daily_carbs: number; daily_fat: number }) => {
     try {
       await axios.post('http://localhost:8000/goals', values);
       message.success('Goals updated successfully!');
@@ -180,7 +210,7 @@ export default function Dashboard() {
     return prevValue + (diff / (steps + 1)) * currentStep;
   };
 
-  const formatChartData = (rawData: any[], dateField: string, valueField: string) => {
+  const formatChartData = (rawData: Array<Record<string, any>>, dateField: string, valueField: string) => {
     if (rawData.length === 0) return [];
     
     // Sort data by date
@@ -204,6 +234,7 @@ export default function Dashboard() {
     });
     
     const result = [];
+    // eslint-disable-next-line prefer-const
     let currentDate = new Date(startDate);
     
     while (currentDate <= endDate) {
@@ -421,7 +452,7 @@ export default function Dashboard() {
                         <Tooltip 
                           formatter={(value, name) => {
                             if (name === 'Weight (estimated)') {
-                              return [`${value?.toFixed(1)} kg (estimated)`, 'Weight'];
+                              return [`${typeof value === 'number' ? value.toFixed(1) : value} kg (estimated)`, 'Weight'];
                             }
                             return [`${value} kg`, name];
                           }}
