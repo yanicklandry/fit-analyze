@@ -300,60 +300,89 @@ async def get_detailed_workouts(date: str):
         # Parse the date
         target_date = datetime.strptime(date, '%Y-%m-%d').date()
         
-        # Read raw FitNotes data without aggregation
-        fitnotes_dir = f"{processor.data_dir}/FitNotes"
-        if not os.path.exists(fitnotes_dir):
-            return {"date": date, "workouts": []}
-        
-        workout_files = [f for f in os.listdir(fitnotes_dir) if f.startswith('FitNotes_Export_') and f.endswith('.csv')]
-        if not workout_files:
-            return {"date": date, "workouts": []}
-        
-        # Get the latest FitNotes file (sorted by timestamp in filename)
-        latest_file = sorted(workout_files)[-1]
-        workout_file = f"{fitnotes_dir}/{latest_file}"
-        
-        if not os.path.exists(workout_file):
-            return {"date": date, "workouts": []}
-        
-        df = pd.read_csv(workout_file)
-        df['Date'] = pd.to_datetime(df['Date']).dt.date
-        
-        # Filter for the specific date
-        day_workouts = df[df['Date'] == target_date]
-        
-        if day_workouts.empty:
-            return {"date": date, "workouts": []}
-        
-        # Group by exercise and category for detailed view
         workout_details = []
-        for exercise, group in day_workouts.groupby(['Exercise', 'Category']):
-            exercise_name, category = exercise
-            sets = []
+        
+        # First, try to get Garmin workout data
+        garmin_data = processor._process_garmin_data()
+        if not garmin_data.empty and 'WorkoutsData' in garmin_data.columns:
+            garmin_data['Date'] = pd.to_datetime(garmin_data['Date']).dt.date
+            day_garmin = garmin_data[garmin_data['Date'] == target_date]
             
-            for _, row in group.iterrows():
-                set_info = {
-                    "weight": float(row['Weight']) if pd.notna(row['Weight']) else 0,
-                    "reps": int(row['Reps']) if pd.notna(row['Reps']) else 0,
-                    "distance": float(row['Distance']) if pd.notna(row['Distance']) else None,
-                    "time": row['Time'] if pd.notna(row['Time']) else None
-                }
-                sets.append(set_info)
+            if not day_garmin.empty:
+                workouts_json = day_garmin.iloc[0]['WorkoutsData']
+                try:
+                    garmin_workouts = json.loads(workouts_json) if workouts_json else []
+                    
+                    for workout in garmin_workouts:
+                        # Convert Garmin workout to FitNotes-like format
+                        garmin_workout = {
+                            "exercise": workout.get('name', 'Unknown Exercise'),
+                            "category": workout.get('category', 'strength').title(),
+                            "sets": [{
+                                "weight": 0,  # Garmin doesn't track weights for most activities
+                                "reps": 1,    # Treat as one "set" of the activity
+                                "distance": workout.get('distance', 0),
+                                "time": f"{int(workout.get('duration_minutes', 0))} min"
+                            }],
+                            "total_sets": 1,
+                            "total_reps": 1,
+                            "max_weight": 0,
+                            "duration_minutes": workout.get('duration_minutes', 0),
+                            "calories": workout.get('calories', 0),
+                            "source": "Garmin"
+                        }
+                        workout_details.append(garmin_workout)
+                except:
+                    pass  # If JSON parsing fails, continue to FitNotes
+        
+        # Then, add FitNotes workout data
+        fitnotes_dir = f"{processor.data_dir}/FitNotes"
+        if os.path.exists(fitnotes_dir):
+            workout_files = [f for f in os.listdir(fitnotes_dir) if f.startswith('FitNotes_Export_') and f.endswith('.csv')]
             
-            workout_details.append({
-                "exercise": exercise_name,
-                "category": category,
-                "sets": sets,
-                "total_sets": len(sets),
-                "total_reps": sum(s['reps'] for s in sets),
-                "max_weight": max(s['weight'] for s in sets) if sets else 0
-            })
+            if workout_files:
+                # Get the latest FitNotes file (sorted by timestamp in filename)
+                latest_file = sorted(workout_files)[-1]
+                workout_file = f"{fitnotes_dir}/{latest_file}"
+                
+                if os.path.exists(workout_file):
+                    df = pd.read_csv(workout_file)
+                    df['Date'] = pd.to_datetime(df['Date']).dt.date
+                    
+                    # Filter for the specific date
+                    day_workouts = df[df['Date'] == target_date]
+                    
+                    if not day_workouts.empty:
+                        # Group by exercise and category for detailed view
+                        for exercise, group in day_workouts.groupby(['Exercise', 'Category']):
+                            exercise_name, category = exercise
+                            sets = []
+                            
+                            for _, row in group.iterrows():
+                                set_info = {
+                                    "weight": float(row['Weight']) if pd.notna(row['Weight']) else 0,
+                                    "reps": int(row['Reps']) if pd.notna(row['Reps']) else 0,
+                                    "distance": float(row['Distance']) if pd.notna(row['Distance']) else None,
+                                    "time": row['Time'] if pd.notna(row['Time']) else None
+                                }
+                                sets.append(set_info)
+                            
+                            fitnotes_workout = {
+                                "exercise": exercise_name,
+                                "category": category,
+                                "sets": sets,
+                                "total_sets": len(sets),
+                                "total_reps": sum(s['reps'] for s in sets),
+                                "max_weight": max(s['weight'] for s in sets) if sets else 0,
+                                "source": "FitNotes"
+                            }
+                            workout_details.append(fitnotes_workout)
         
         return {
             "date": date,
             "workouts": workout_details,
             "total_exercises": len(workout_details),
-            "total_sets": sum(w['total_sets'] for w in workout_details)
+            "total_sets": sum(w.get('total_sets', 0) for w in workout_details)
         }
         
     except Exception as e:
@@ -410,42 +439,81 @@ async def get_detailed_meals(date: str):
             "fat": float(daily_data['Fat'])
         }
         
-        # Distribute across typical meal patterns (rough estimates)
-        # Breakfast: 25%, Lunch: 35%, Dinner: 35%, Snacks: 5%
-        meal_distributions = [0.25, 0.35, 0.35, 0.05]
-        meal_names = ["Breakfast", "Lunch", "Dinner", "Snacks"]
+        # Check if we have detailed meal data
+        meals_data_json = daily_data.get('MealsData', '{}')
+        try:
+            meals_data = json.loads(meals_data_json) if meals_data_json else {}
+        except:
+            meals_data = {}
         
         meals = []
-        for i, (name, ratio) in enumerate(zip(meal_names, meal_distributions)):
-            meal_totals = {
-                "calories": round(daily_totals["calories"] * ratio, 1),
-                "protein": round(daily_totals["protein"] * ratio, 1),
-                "carbs": round(daily_totals["carbs"] * ratio, 1),
-                "fat": round(daily_totals["fat"] * ratio, 1)
-            }
-            
-            # Only show meals with meaningful calories
-            if meal_totals["calories"] > 50:
+        if meals_data:
+            # Use actual meal details from MyFitnessPal
+            for meal_name, foods in meals_data.items():
+                food_items = []
+                meal_totals = {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
+                
+                for food in foods:
+                    food_item = {
+                        "name": food.get('name', 'Unknown food'),
+                        "calories": 0,  # Individual nutrition data not available from current MyFitnessPal fetch
+                        "protein": 0,
+                        "carbs": 0,
+                        "fat": 0,
+                        "quantity": f"{food.get('quantity', 1)} {food.get('unit', 'serving')}"
+                    }
+                    food_items.append(food_item)
+                
+                # Estimate meal totals based on food count and daily totals
+                if len(meals_data) > 0:
+                    estimated_ratio = len(foods) / sum(len(meal_foods) for meal_foods in meals_data.values())
+                    meal_totals = {
+                        "calories": round(daily_totals["calories"] * estimated_ratio, 1),
+                        "protein": round(daily_totals["protein"] * estimated_ratio, 1),
+                        "carbs": round(daily_totals["carbs"] * estimated_ratio, 1),
+                        "fat": round(daily_totals["fat"] * estimated_ratio, 1)
+                    }
+                
                 meals.append({
-                    "meal_name": name,
-                    "foods": [
-                        {
-                            "name": f"Estimated {name} intake",
-                            "calories": meal_totals["calories"],
-                            "protein": meal_totals["protein"],
-                            "carbs": meal_totals["carbs"],
-                            "fat": meal_totals["fat"],
-                            "quantity": "1 meal"
-                        }
-                    ],
+                    "meal_name": meal_name,
+                    "foods": food_items,
                     "totals": meal_totals
                 })
-            else:
-                meals.append({
-                    "meal_name": name,
-                    "foods": [],
-                    "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
-                })
+        else:
+            # Fall back to estimated distribution if no meal details available
+            meal_distributions = [0.25, 0.35, 0.35, 0.05]
+            meal_names = ["Breakfast", "Lunch", "Dinner", "Snacks"]
+            
+            for i, (name, ratio) in enumerate(zip(meal_names, meal_distributions)):
+                meal_totals = {
+                    "calories": round(daily_totals["calories"] * ratio, 1),
+                    "protein": round(daily_totals["protein"] * ratio, 1),
+                    "carbs": round(daily_totals["carbs"] * ratio, 1),
+                    "fat": round(daily_totals["fat"] * ratio, 1)
+                }
+                
+                # Only show meals with meaningful calories
+                if meal_totals["calories"] > 50:
+                    meals.append({
+                        "meal_name": name,
+                        "foods": [
+                            {
+                                "name": f"Estimated {name} intake",
+                                "calories": meal_totals["calories"],
+                                "protein": meal_totals["protein"],
+                                "carbs": meal_totals["carbs"],
+                                "fat": meal_totals["fat"],
+                                "quantity": "1 meal"
+                            }
+                        ],
+                        "totals": meal_totals
+                    })
+                else:
+                    meals.append({
+                        "meal_name": name,
+                        "foods": [],
+                        "totals": {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
+                    })
         
         return {
             "date": date,

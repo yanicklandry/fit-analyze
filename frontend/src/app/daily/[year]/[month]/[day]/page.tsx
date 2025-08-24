@@ -443,22 +443,37 @@ export default function DailyDashboard({ params }: DailyPageProps) {
               )}
 
               {/* Workout Summary */}
-              {data.workouts && (
-                <Col xs={24} sm={12} lg={6}>
-                  <Card style={{ height: '100%' }}>
-                    <Statistic
-                      title="Workout"
-                      value={data.workouts.duration_estimate}
-                      suffix="min"
-                      prefix={<TrophyOutlined />}
-                      valueStyle={{ color: '#722ed1' }}
-                    />
-                    <div style={{ marginTop: 8, fontSize: '14px', color: '#666' }}>
-                      {data.workouts.categories.join(' + ')} • {data.workouts.total_exercises} exercises
-                    </div>
-                  </Card>
-                </Col>
-              )}
+              <Col xs={24} sm={12} lg={6}>
+                <Card style={{ height: '100%' }}>
+                  {data.workouts && data.workouts.total_exercises > 0 ? (
+                    <>
+                      <Statistic
+                        title="Workout"
+                        value={data.workouts.duration_estimate}
+                        suffix="min"
+                        prefix={<TrophyOutlined />}
+                        valueStyle={{ color: '#722ed1' }}
+                      />
+                      <div style={{ marginTop: 8, fontSize: '14px', color: '#666' }}>
+                        {data.workouts.categories.join(' + ')} • {data.workouts.total_exercises} exercises
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Statistic
+                        title="Workout"
+                        value="Rest day"
+                        prefix={<TrophyOutlined />}
+                        valueStyle={{ color: '#999', fontSize: '16px' }}
+                        formatter={() => "Rest day"}
+                      />
+                      <div style={{ marginTop: 8, fontSize: '14px', color: '#999' }}>
+                        No strength workouts logged
+                      </div>
+                    </>
+                  )}
+                </Card>
+              </Col>
 
               {/* Nutrition Summary */}
               {data.nutrition && (

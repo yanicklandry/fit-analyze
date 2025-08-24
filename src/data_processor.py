@@ -164,7 +164,7 @@ class PrivacyProtectedProcessor:
                 ].copy()
                 
                 if not filtered_df.empty:
-                    # Convert cached format to expected format
+                    # Convert cached format to expected format, including workout data
                     processed_df = pd.DataFrame({
                         'Date': filtered_df['Date'],
                         'TotalSteps': filtered_df['TotalSteps'].fillna(0),
@@ -173,7 +173,8 @@ class PrivacyProtectedProcessor:
                         'ActiveCalories': filtered_df['ActiveCalories'].fillna(0),
                         'TotalDistance': filtered_df['TotalDistance'].fillna(0),
                         'ActiveMinutes': (filtered_df['ModerateMinutes'].fillna(0) + 
-                                        filtered_df['VigorousMinutes'].fillna(0))
+                                        filtered_df['VigorousMinutes'].fillna(0)),
+                        'WorkoutsData': filtered_df['WorkoutsData'].fillna('[]') if 'WorkoutsData' in filtered_df.columns else '[]'  # Include workout details
                     })
                     
                     print(f"     📁 Loaded {len(processed_df)} records from cache")
@@ -211,7 +212,7 @@ class PrivacyProtectedProcessor:
                 ].copy()
                 
                 if not filtered_df.empty:
-                    # Convert cached format to expected format
+                    # Convert cached format to expected format, including meal details
                     processed_df = pd.DataFrame({
                         'Date': filtered_df['Date'],
                         'Calories': filtered_df['Calories'].fillna(0),
@@ -220,7 +221,8 @@ class PrivacyProtectedProcessor:
                         'Fat': filtered_df['Fat'].fillna(0),
                         'Fiber': filtered_df['Fiber'].fillna(0),
                         'Sugar': filtered_df['Sugar'].fillna(0),
-                        'Sodium': filtered_df['Sodium'].fillna(0)
+                        'Sodium': filtered_df['Sodium'].fillna(0),
+                        'MealsData': filtered_df['MealsData'].fillna('{}')  # Include meal details
                     })
                     
                     print(f"     📁 Loaded {len(processed_df)} records from cache")

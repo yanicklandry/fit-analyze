@@ -170,6 +170,42 @@ class DataUpdater:
                     user_summary = garmin_api.get_user_summary(date_str)
                     
                     if user_summary and isinstance(user_summary, dict):
+                        # Get activities/workouts for this date
+                        activities = garmin_api.get_activities_by_date(date_str, date_str)
+                        workouts_data = []
+                        
+                        for activity in activities:
+                            workout_type = activity.get('activityType', {}).get('typeKey', '')
+                            
+                            # Categorize workouts
+                            cardio_types = ['running', 'cycling', 'walking', 'swimming', 'hiking', 'elliptical', 'treadmill']
+                            strength_types = ['strength_training', 'functional_strength_training', 'weight_training']
+                            
+                            is_cardio = any(cardio in workout_type.lower() for cardio in cardio_types)
+                            is_strength = any(strength in workout_type.lower() for strength in strength_types) or 'strength' in workout_type.lower()
+                            
+                            # Default categorization for unclear types
+                            if not is_cardio and not is_strength:
+                                # If it has high calories burned and duration > 20 min, likely cardio
+                                duration_minutes = activity.get('duration', 0) / 60
+                                calories = activity.get('calories', 0)
+                                if duration_minutes > 20 and calories > 200:
+                                    is_cardio = True
+                                elif workout_type.lower() in ['hiit', 'circuit_training']:
+                                    is_cardio = True  # HIIT is cardio as requested
+                                else:
+                                    is_strength = True  # Default to strength for unclear activities
+                            
+                            workout_info = {
+                                'name': activity.get('activityName', workout_type),
+                                'type': workout_type,
+                                'duration_minutes': activity.get('duration', 0) / 60 if activity.get('duration') else 0,
+                                'calories': activity.get('calories', 0),
+                                'distance': activity.get('distance', 0),
+                                'category': 'cardio' if is_cardio else 'strength'
+                            }
+                            workouts_data.append(workout_info)
+                        
                         record = {
                             'Date': date.strftime('%Y-%m-%d'),
                             'TotalSteps': user_summary.get('totalSteps', 0),
@@ -185,6 +221,7 @@ class DataUpdater:
                             'BodyBatteryHigh': user_summary.get('bodyBatteryHighestValue'),
                             'BodyBatteryLow': user_summary.get('bodyBatteryLowestValue'),
                             'LastSync': user_summary.get('lastSyncTimestampGMT'),
+                            'WorkoutsData': json.dumps(workouts_data),  # Store workout details as JSON
                             'FetchedAt': datetime.now().isoformat()
                         }
                         new_records.append(record)
@@ -764,8 +801,56 @@ class DataUpdater:
                     day = client.get_date(date.year, date.month, date.day)
                     
                     if day:
-                        # Extract nutrition totals
-                        totals = day.totals
+                        # Extract nutrition totals with error handling
+                        try:
+                            totals = day.totals or {}
+                        except Exception as totals_error:
+                            print(f"⚠️  Totals parsing error: {totals_error}")
+                            totals = {}
+                        
+                        # Extract meal details
+                        meals_data = {}
+                        
+                        # Handle different meal data structures from MyFitnessPal API
+                        try:
+                            if hasattr(day, 'meals') and day.meals:
+                                # Check if meals is a list of tuples (meal_name, entries)
+                                if isinstance(day.meals, (list, tuple)):
+                                    for meal_item in day.meals:
+                                        if isinstance(meal_item, (list, tuple)) and len(meal_item) == 2:
+                                            meal_name, entries = meal_item
+                                            meal_foods = []
+                                            if entries:
+                                                for entry in entries:
+                                                    if hasattr(entry, 'name'):
+                                                        food_item = {
+                                                            'name': getattr(entry, 'name', 'Unknown'),
+                                                            'quantity': getattr(entry, 'quantity', 0),
+                                                            'unit': getattr(entry, 'unit', '')
+                                                        }
+                                                        meal_foods.append(food_item)
+                                            meals_data[meal_name] = meal_foods
+                                        elif isinstance(meal_item, str):
+                                            # Handle case where meals is just a list of meal names
+                                            meals_data[meal_item] = []
+                                # Handle case where meals is a dictionary
+                                elif isinstance(day.meals, dict):
+                                    for meal_name, entries in day.meals.items():
+                                        meal_foods = []
+                                        if entries:
+                                            for entry in entries:
+                                                if hasattr(entry, 'name'):
+                                                    food_item = {
+                                                        'name': getattr(entry, 'name', 'Unknown'),
+                                                        'quantity': getattr(entry, 'quantity', 0),
+                                                        'unit': getattr(entry, 'unit', '')
+                                                    }
+                                                    meal_foods.append(food_item)
+                                        meals_data[meal_name] = meal_foods
+                        except Exception as meal_error:
+                            # If meal parsing fails, continue with empty meals data
+                            print(f"⚠️  Meal parsing error: {meal_error}")
+                            meals_data = {}
                         
                         record = {
                             'Date': date.strftime('%Y-%m-%d'),
@@ -782,7 +867,8 @@ class DataUpdater:
                             'VitaminC': totals.get('vitamin_c', 0),
                             'Calcium': totals.get('calcium', 0),
                             'Iron': totals.get('iron', 0),
-                            'FetchedAt': datetime.now().isoformat()
+                            'FetchedAt': datetime.now().isoformat(),
+                            'MealsData': json.dumps(meals_data)  # Store meal details as JSON
                         }
                         new_records.append(record)
                         print("✅")
