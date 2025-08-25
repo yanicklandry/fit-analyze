@@ -27,7 +27,7 @@ app = FastAPI(title="Fitness Data API", version="1.0.0")
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # NextJS dev server
+    allow_origins=["http://localhost:3000", "http://localhost:3001"],  # NextJS dev server (both ports)
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -46,6 +46,7 @@ class GoalsConfig(BaseModel):
     daily_protein: float = 150.0  # grams
     daily_carbs: float = 200.0    # grams
     daily_fat: float = 67.0       # grams
+    height: Optional[float] = None  # cm
 
 class FitnessDataResponse(BaseModel):
     period: str
@@ -523,6 +524,197 @@ async def get_detailed_meals(date: str):
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing meal data: {str(e)}")
+
+@app.post("/update-data")
+async def update_data(request: dict):
+    """Update data from specified source or all sources"""
+    import subprocess
+    
+    source = request.get('source', 'garmin')
+    days = request.get('days', 7)
+    options = request.get('options', {})
+    
+    try:
+        # Build command arguments
+        cmd = ['pipenv', 'run', 'python', 'update_data.py', '--source', source, '--days', str(days)]
+        
+        # Add options based on source
+        if source == 'fitindex' or (source == 'all' and options.get('auto', True)):
+            cmd.append('--auto')
+        elif source == 'fitnotes' or (source == 'all' and options.get('auto', True)):
+            if '--auto' not in cmd:  # Avoid duplicate --auto flags
+                cmd.append('--auto')
+        
+        # Use longer timeout for "all" sources
+        timeout = 900 if source == 'all' else 300  # 15 minutes for all, 5 for individual
+        
+        # Run the update command
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=os.path.dirname(__file__)
+        )
+        
+        if result.returncode == 0:
+            # Success - reinitialize processor to reload data
+            initialize_processor()
+            
+            return {
+                "success": True,
+                "source": source,
+                "message": f"Successfully updated {source} data for {days} days" if source != 'all' 
+                          else f"Successfully updated all data sources for {days} days",
+                "details": result.stdout.strip() if result.stdout else None,
+                "timestamp": datetime.now().isoformat()
+            }
+        else:
+            return {
+                "success": False,
+                "source": source,
+                "message": f"Failed to update {source} data" if source != 'all' 
+                          else "Failed to update some or all data sources",
+                "details": result.stderr.strip() if result.stderr else result.stdout.strip(),
+                "timestamp": datetime.now().isoformat()
+            }
+            
+    except subprocess.TimeoutExpired:
+        timeout_msg = f"Update operation timed out after {timeout // 60} minutes"
+        return {
+            "success": False,
+            "source": source,
+            "message": timeout_msg,
+            "details": "Consider reducing the number of days or checking your network connection",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "source": source,
+            "message": f"Error running update: {str(e)}",
+            "details": None,
+            "timestamp": datetime.now().isoformat()
+        }
+
+@app.get("/data-info")
+async def get_data_info():
+    """Get information about available data sources and their status"""
+    import subprocess
+    
+    try:
+        # Run the info command
+        result = subprocess.run(
+            ['pipenv', 'run', 'python', 'update_data.py', '--info'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=os.path.dirname(__file__)
+        )
+        
+        if result.returncode == 0:
+            # Parse the output to extract data info
+            output_lines = result.stdout.strip().split('\n')
+            data_sources = []
+            
+            import re
+            
+            # Parse each line for data source information
+            for line in output_lines:
+                line = line.strip()
+                
+                # Look for Garmin data line: "⌚ Garmin data: 735 records"
+                if line.startswith('⌚ Garmin data:'):
+                    match = re.search(r':\s*(\d+)\s+records', line)
+                    record_count = int(match.group(1)) if match else 0
+                    data_sources.append({
+                        "source": "garmin",
+                        "status": "Available" if record_count > 0 else "No Data",
+                        "last_update": "Cached",
+                        "record_count": record_count,
+                        "details": line
+                    })
+                
+                # Look for MyFitnessPal data line: "🥗 MyFitnessPal data: 12 records"
+                elif line.startswith('🥗 MyFitnessPal data:'):
+                    match = re.search(r':\s*(\d+)\s+records', line)
+                    record_count = int(match.group(1)) if match else 0
+                    data_sources.append({
+                        "source": "myfitnesspal",
+                        "status": "Available" if record_count > 0 else "No Data",
+                        "last_update": "Cached",
+                        "record_count": record_count,
+                        "details": line
+                    })
+                
+                # Look for FitNotes data line: "💪 FitNotes data: filename"
+                elif line.startswith('💪 FitNotes data:'):
+                    data_sources.append({
+                        "source": "fitnotes",
+                        "status": "Available",
+                        "last_update": "File based",
+                        "record_count": 1,  # Indicates file presence
+                        "details": line
+                    })
+                
+                # Look for last updated dates to update timestamps
+                elif 'Last updated:' in line:
+                    # Update the last added source with timestamp info
+                    if data_sources:
+                        timestamp_match = re.search(r'Last updated:\s*(.+)', line)
+                        if timestamp_match:
+                            data_sources[-1]["last_update"] = timestamp_match.group(1).strip()
+                
+                # Look for last modified dates for file-based sources  
+                elif 'Last modified:' in line:
+                    # Update the last added source with timestamp info
+                    if data_sources:
+                        timestamp_match = re.search(r'Last modified:\s*(.+)', line)
+                        if timestamp_match:
+                            data_sources[-1]["last_update"] = timestamp_match.group(1).strip()
+                
+                # Look for FitIndex data line with various patterns
+                elif ('🏃‍♂️' in line and 'FitIndex' in line) or ('⚖️' in line and 'FitIndex' in line):
+                    data_sources.append({
+                        "source": "fitindex",
+                        "status": "Available",
+                        "last_update": "File based", 
+                        "record_count": 0,  # File-based, count not easily available
+                        "details": line
+                    })
+            
+            # If no data sources found in parsing, check for basic presence
+            found_sources = {ds["source"] for ds in data_sources}
+            all_sources = ["garmin", "myfitnesspal", "fitindex", "fitnotes"]
+            
+            for source in all_sources:
+                if source not in found_sources:
+                    data_sources.append({
+                        "source": source,
+                        "status": "No Data",
+                        "last_update": "Never",
+                        "record_count": 0,
+                        "details": f"No {source} data found"
+                    })
+            
+            return {
+                "success": True,
+                "data_sources": data_sources,
+                "raw_output": result.stdout.strip()
+            }
+        else:
+            return {
+                "success": False,
+                "message": "Failed to get data info",
+                "details": result.stderr.strip() if result.stderr else result.stdout.strip()
+            }
+            
+    except Exception as e:
+        return {
+            "success": False,
+            "message": f"Error getting data info: {str(e)}",
+            "details": None
+        }
 
 if __name__ == "__main__":
     import uvicorn

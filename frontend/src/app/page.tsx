@@ -17,7 +17,10 @@ import {
   Button,
   Modal,
   Form,
-  InputNumber
+  InputNumber,
+  Divider,
+  Input,
+  Popover
 } from 'antd';
 import {
   TrophyOutlined,
@@ -25,7 +28,9 @@ import {
   FireOutlined,
   ThunderboltOutlined,
   SettingOutlined,
-  CalendarOutlined
+  CalendarOutlined,
+  MessageOutlined,
+  CopyOutlined
 } from '@ant-design/icons';
 import {
   LineChart,
@@ -46,6 +51,7 @@ import Link from 'next/link';
 const { Header, Content } = Layout;
 const { Title } = Typography;
 const { RangePicker } = DatePicker;
+const { TextArea } = Input;
 
 interface WeightData {
   Date: string;
@@ -126,7 +132,9 @@ export default function Dashboard() {
   const [data, setData] = useState<FitnessData | null>(null);
   const [loading, setLoading] = useState(true);
   const [useCustomRange, setUseCustomRange] = useState(false);
-  const [goalsModalVisible, setGoalsModalVisible] = useState(false);
+  const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [coachModalVisible, setCoachModalVisible] = useState(false);
+  const [coachMessage, setCoachMessage] = useState('');
   const [form] = Form.useForm();
 
   const fetchData = async (selectedPeriod: string, startDate?: string, endDate?: string) => {
@@ -179,11 +187,11 @@ export default function Dashboard() {
     setUseCustomRange(true);
   };
 
-  const handleSaveGoals = async (values: { weekly_workouts: number; daily_calories: number; daily_protein: number; daily_carbs: number; daily_fat: number }) => {
+  const handleSaveSettings = async (values: { weekly_workouts: number; daily_calories: number; daily_protein: number; daily_carbs: number; daily_fat: number; height?: number }) => {
     try {
       await axios.post('http://localhost:8000/goals', values);
-      message.success('Goals updated successfully!');
-      setGoalsModalVisible(false);
+      message.success('Settings updated successfully!');
+      setSettingsModalVisible(false);
       // Refresh data to show updated goals
       if (useCustomRange && customDateRange) {
         const startDate = customDateRange[0].format('YYYY-MM-DD');
@@ -193,16 +201,83 @@ export default function Dashboard() {
         fetchData(period);
       }
     } catch (error) {
-      console.error('Error saving goals:', error);
-      message.error('Failed to save goals. Please try again.');
+      console.error('Error saving settings:', error);
+      message.error('Failed to save settings. Please try again.');
     }
   };
 
-  const openGoalsModal = () => {
+  const openSettingsModal = () => {
     if (data?.goals) {
-      form.setFieldsValue(data.goals);
+      // Ensure all fields are properly set, including height
+      const formValues = {
+        ...data.goals,
+        height: data.goals.height || undefined  // Convert null to undefined for form
+      };
+      form.setFieldsValue(formValues);
     }
-    setGoalsModalVisible(true);
+    setSettingsModalVisible(true);
+  };
+
+  const generateCoachMessage = () => {
+    if (!data) return '';
+    
+    const today = dayjs().format('YYYY-MM-DD');
+    const todayDisplay = dayjs().format('MMMM D, YYYY');
+    
+    // Get today's data from the loaded dataset
+    const todayWeight = data.weight_data?.find(w => w.Date === today);
+    const todayActivity = data.activity_data?.find(a => a.Date === today);
+    const todayNutrition = data.nutrition_data?.find(n => n.Date === today);
+    const todayWorkouts = data.workout_data?.filter(w => w.Date === today);
+    
+    let lines = [];
+    lines.push(`📅 ${todayDisplay}`);
+    
+    // Weight line
+    if (todayWeight) {
+      lines.push(`⚖️ Weight: ${todayWeight['Weight(kg)']}kg`);
+    } else {
+      lines.push(`⚖️ Weight: Not logged`);
+    }
+    
+    // Steps line  
+    if (todayActivity) {
+      lines.push(`👟 Steps: ${todayActivity.TotalSteps || todayActivity.Steps || 0}`);
+    } else {
+      lines.push(`👟 Steps: Not logged`);
+    }
+    
+    // Workout line
+    if (todayWorkouts && todayWorkouts.length > 0) {
+      const categories = [...new Set(todayWorkouts.map(w => w.Category))];
+      const totalExercises = todayWorkouts.reduce((sum, w) => sum + w.ExerciseCount, 0);
+      lines.push(`💪 Workout: ${categories.join(' + ')} (${totalExercises} exercises)`);
+    } else {
+      lines.push(`💪 Workout: Rest day`);
+    }
+    
+    // Nutrition line
+    if (todayNutrition && todayNutrition.Calories > 0) {
+      lines.push(`🍎 Nutrition: ${Math.round(todayNutrition.Calories)}cal | P: ${Math.round(todayNutrition.Protein)}g | C: ${Math.round(todayNutrition.Carbohydrates)}g | F: ${Math.round(todayNutrition.Fat)}g`);
+    } else {
+      lines.push(`🍎 Nutrition: Not logged`);
+    }
+    
+    return lines.join('\n');
+  };
+
+  const openCoachModal = () => {
+    const message = generateCoachMessage();
+    setCoachMessage(message);
+    setCoachModalVisible(true);
+  };
+
+  const copyToClipboard = () => {
+    navigator.clipboard.writeText(coachMessage).then(() => {
+      message.success('Message copied to clipboard!');
+    }).catch(() => {
+      message.error('Failed to copy message');
+    });
   };
 
   const interpolateValue = (prevValue: number, nextValue: number, steps: number, currentStep: number): number => {
@@ -309,6 +384,7 @@ export default function Dashboard() {
           <Title level={3} style={{ margin: 0, color: '#1890ff' }}>
             🏃‍♂️ Fitness Dashboard
           </Title>
+          
           <Space size="middle">
             <Select
               value={useCustomRange ? 'custom' : period}
@@ -340,23 +416,34 @@ export default function Dashboard() {
                 Last 90 Days
               </Button>
             </Space>
+            
             <Link href="/daily">
+              <Popover content="Daily View" title={null}>
+                <Button 
+                  icon={<CalendarOutlined />} 
+                  type="default"
+                  size="middle"
+                />
+              </Popover>
+            </Link>
+            
+            <Popover content="Check in with Coach" title={null}>
               <Button 
-                icon={<CalendarOutlined />} 
+                icon={<MessageOutlined />} 
+                onClick={openCoachModal}
                 type="default"
                 size="middle"
-              >
-                Daily View
-              </Button>
-            </Link>
-            <Button 
-              icon={<SettingOutlined />} 
-              onClick={openGoalsModal}
-              type="primary"
-              size="middle"
-            >
-              Edit Goals
-            </Button>
+              />
+            </Popover>
+            
+            <Popover content="Settings" title={null}>
+              <Button 
+                icon={<SettingOutlined />} 
+                onClick={openSettingsModal}
+                type="primary"
+                size="middle"
+              />
+            </Popover>
           </Space>
         </div>
       </Header>
@@ -606,20 +693,44 @@ export default function Dashboard() {
         )}
       </Content>
 
-      {/* Goals Settings Modal */}
+      {/* Settings Modal */}
       <Modal
-        title="Edit Fitness Goals"
-        open={goalsModalVisible}
-        onCancel={() => setGoalsModalVisible(false)}
+        title="Settings"
+        open={settingsModalVisible}
+        onCancel={() => setSettingsModalVisible(false)}
         footer={null}
-        width={600}
+        width={700}
       >
         <Form
           form={form}
           layout="vertical"
-          onFinish={handleSaveGoals}
+          onFinish={handleSaveSettings}
           initialValues={data?.goals}
         >
+          {/* Personal Information Section */}
+          <Typography.Title level={4}>Personal Information</Typography.Title>
+          <Row gutter={[16, 16]}>
+            <Col span={12}>
+              <Form.Item
+                label="Height"
+                name="height"
+                rules={[{ required: false }]}
+              >
+                <InputNumber
+                  min={120}
+                  max={250}
+                  style={{ width: '100%' }}
+                  addonAfter="cm"
+                  placeholder="Enter your height"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Divider />
+
+          {/* Fitness Goals Section */}
+          <Typography.Title level={4}>Fitness Goals</Typography.Title>
           <Row gutter={[16, 16]}>
             <Col span={12}>
               <Form.Item
@@ -698,15 +809,44 @@ export default function Dashboard() {
 
           <div style={{ textAlign: 'right', marginTop: '20px' }}>
             <Space>
-              <Button onClick={() => setGoalsModalVisible(false)}>
+              <Button onClick={() => setSettingsModalVisible(false)}>
                 Cancel
               </Button>
               <Button type="primary" htmlType="submit">
-                Save Goals
+                Save Settings
               </Button>
             </Space>
           </div>
         </Form>
+      </Modal>
+
+      {/* Coach Check-in Modal */}
+      <Modal
+        title="Check in with Coach"
+        open={coachModalVisible}
+        onCancel={() => setCoachModalVisible(false)}
+        footer={[
+          <Button key="close" onClick={() => setCoachModalVisible(false)}>
+            Close
+          </Button>,
+          <Button key="copy" type="primary" icon={<CopyOutlined />} onClick={copyToClipboard}>
+            Copy Message
+          </Button>
+        ]}
+        width={600}
+      >
+        <div style={{ marginBottom: '16px' }}>
+          <Typography.Text type="secondary">
+            Daily summary message for your coach:
+          </Typography.Text>
+        </div>
+        <TextArea
+          value={coachMessage}
+          onChange={(e) => setCoachMessage(e.target.value)}
+          rows={6}
+          style={{ fontFamily: 'monospace', fontSize: '14px' }}
+          placeholder="Generating daily summary..."
+        />
       </Modal>
     </Layout>
   );

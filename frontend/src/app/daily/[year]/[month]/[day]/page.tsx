@@ -18,7 +18,13 @@ import {
   Empty,
   Collapse,
   Table,
-  Badge
+  Badge,
+  Modal,
+  Form,
+  InputNumber,
+  Divider,
+  Input,
+  Popover
 } from 'antd';
 import {
   TrophyOutlined,
@@ -28,7 +34,10 @@ import {
   CalendarOutlined,
   HomeOutlined,
   LeftOutlined,
-  RightOutlined
+  RightOutlined,
+  SettingOutlined,
+  MessageOutlined,
+  CopyOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -38,6 +47,7 @@ import { useRouter } from 'next/navigation';
 const { Header, Content } = Layout;
 const { Title, Text } = Typography;
 const { Panel } = Collapse;
+const { TextArea } = Input;
 
 interface WorkoutSet {
   weight: number;
@@ -140,6 +150,10 @@ export default function DailyDashboard({ params }: DailyPageProps) {
   const [detailedWorkouts, setDetailedWorkouts] = useState<DetailedWorkoutsData | null>(null);
   const [detailedMeals, setDetailedMeals] = useState<DetailedMealsData | null>(null);
   const [detailsLoading, setDetailsLoading] = useState<{ workouts: boolean; meals: boolean }>({ workouts: false, meals: false });
+  const [settingsModalVisible, setSettingsModalVisible] = useState(false);
+  const [coachModalVisible, setCoachModalVisible] = useState(false);
+  const [coachMessage, setCoachMessage] = useState('');
+  const [form] = Form.useForm();
 
   // Unwrap params Promise using React.use()
   const { year, month, day } = use(params);
@@ -277,6 +291,84 @@ export default function DailyDashboard({ params }: DailyPageProps) {
     navigateToDate(dayjs());
   };
 
+  const handleSaveSettings = async (values: { weekly_workouts: number; daily_calories: number; daily_protein: number; daily_carbs: number; daily_fat: number; height?: number }) => {
+    try {
+      await axios.post('http://localhost:8000/goals', values);
+      message.success('Settings updated successfully!');
+      setSettingsModalVisible(false);
+      // Refresh data to show updated goals
+      fetchDayData(selectedDate);
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      message.error('Failed to save settings. Please try again.');
+    }
+  };
+
+  const openSettingsModal = () => {
+    if (data?.goals) {
+      // Ensure all fields are properly set, including height
+      const formValues = {
+        ...data.goals,
+        height: data.goals.height || undefined  // Convert null to undefined for form
+      };
+      form.setFieldsValue(formValues);
+    }
+    setSettingsModalVisible(true);
+  };
+
+  const generateCoachMessage = () => {
+    if (!data) return '';
+    
+    const dateDisplay = selectedDate.format('MMMM D, YYYY');
+    
+    let lines = [];
+    lines.push(`📅 ${dateDisplay}`);
+    
+    // Weight line
+    if (data.weight) {
+      lines.push(`⚖️ Weight: ${data.weight.value}kg`);
+    } else {
+      lines.push(`⚖️ Weight: Not logged`);
+    }
+    
+    // Steps line  
+    if (data.activity) {
+      lines.push(`👟 Steps: ${data.activity.steps}`);
+    } else {
+      lines.push(`👟 Steps: Not logged`);
+    }
+    
+    // Workout line
+    if (data.workouts && data.workouts.total_exercises > 0) {
+      lines.push(`💪 Workout: ${data.workouts.categories.join(' + ')} (${data.workouts.total_exercises} exercises)`);
+    } else {
+      lines.push(`💪 Workout: Rest day`);
+    }
+    
+    // Nutrition line
+    if (data.nutrition) {
+      lines.push(`🍎 Nutrition: ${Math.round(data.nutrition.calories)}cal | P: ${Math.round(data.nutrition.protein)}g | C: ${Math.round(data.nutrition.carbs)}g | F: ${Math.round(data.nutrition.fat)}g`);
+    } else {
+      lines.push(`🍎 Nutrition: Not logged`);
+    }
+    
+    return lines.join('\n');
+  };
+
+  const openCoachModal = () => {
+    const message = generateCoachMessage();
+    setCoachMessage(message);
+    setCoachModalVisible(true);
+  };
+
+  const copyToClipboard = () => {
+    navigator.clipboard.writeText(coachMessage).then(() => {
+      message.success('Message copied to clipboard!');
+    }).catch(() => {
+      message.error('Failed to copy message');
+    });
+  };
+
   useEffect(() => {
     fetchDayData(selectedDate);
     // Clear detailed data when date changes
@@ -309,25 +401,17 @@ export default function DailyDashboard({ params }: DailyPageProps) {
     <Layout style={{ minHeight: '100vh', backgroundColor: '#f5f5f5' }}>
       <Header style={{ backgroundColor: '#fff', padding: '0 24px', boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '100%' }}>
-          <Space>
-            <Link href="/">
-              <Button icon={<HomeOutlined />} type="text">
-                Main Dashboard
-              </Button>
-            </Link>
-            <Title level={3} style={{ margin: 0, color: '#1890ff' }}>
-              📅 Daily View
-            </Title>
-          </Space>
+          <Title level={3} style={{ margin: 0, color: '#1890ff' }}>
+            📅 Daily View
+          </Title>
           
-          <Space>
+          <Space size="middle">
             <Button 
               icon={<LeftOutlined />} 
               onClick={goToPreviousDay}
               type="text"
-            >
-              Previous
-            </Button>
+              size="small"
+            />
             
             <DatePicker
               value={selectedDate}
@@ -341,11 +425,9 @@ export default function DailyDashboard({ params }: DailyPageProps) {
               icon={<RightOutlined />} 
               onClick={goToNextDay}
               type="text"
-              iconPosition="end"
+              size="small"
               disabled={!canGoToNextDay}
-            >
-              Next
-            </Button>
+            />
             
             {!isToday && (
               <Button 
@@ -356,6 +438,34 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                 Today
               </Button>
             )}
+            
+            <Link href="/">
+              <Popover content="Main Dashboard" title={null}>
+                <Button 
+                  icon={<HomeOutlined />} 
+                  type="default"
+                  size="middle"
+                />
+              </Popover>
+            </Link>
+            
+            <Popover content="Check in with Coach" title={null}>
+              <Button 
+                icon={<MessageOutlined />} 
+                onClick={openCoachModal}
+                type="default"
+                size="middle"
+              />
+            </Popover>
+            
+            <Popover content="Settings" title={null}>
+              <Button 
+                icon={<SettingOutlined />} 
+                onClick={openSettingsModal}
+                type="primary"
+                size="middle"
+              />
+            </Popover>
           </Space>
         </div>
       </Header>
@@ -736,6 +846,162 @@ export default function DailyDashboard({ params }: DailyPageProps) {
           </>
         )}
       </Content>
+
+      {/* Settings Modal */}
+      <Modal
+        title="Settings"
+        open={settingsModalVisible}
+        onCancel={() => setSettingsModalVisible(false)}
+        footer={null}
+        width={700}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleSaveSettings}
+          initialValues={data?.goals}
+        >
+          {/* Personal Information Section */}
+          <Typography.Title level={4}>Personal Information</Typography.Title>
+          <Row gutter={[16, 16]}>
+            <Col span={12}>
+              <Form.Item
+                label="Height"
+                name="height"
+                rules={[{ required: false }]}
+              >
+                <InputNumber
+                  min={120}
+                  max={250}
+                  style={{ width: '100%' }}
+                  addonAfter="cm"
+                  placeholder="Enter your height"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Divider />
+
+          {/* Fitness Goals Section */}
+          <Typography.Title level={4}>Fitness Goals</Typography.Title>
+          <Row gutter={[16, 16]}>
+            <Col span={12}>
+              <Form.Item
+                label="Weekly Workouts"
+                name="weekly_workouts"
+                rules={[{ required: true, message: 'Please enter weekly workout goal!' }]}
+              >
+                <InputNumber
+                  min={1}
+                  max={14}
+                  style={{ width: '100%' }}
+                  addonAfter="sessions/week"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                label="Daily Calories"
+                name="daily_calories"
+                rules={[{ required: true, message: 'Please enter daily calorie goal!' }]}
+              >
+                <InputNumber
+                  min={1000}
+                  max={5000}
+                  style={{ width: '100%' }}
+                  addonAfter="cal/day"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Protein"
+                name="daily_protein"
+                rules={[{ required: true, message: 'Please enter protein goal!' }]}
+              >
+                <InputNumber
+                  min={50}
+                  max={500}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Carbs"
+                name="daily_carbs"
+                rules={[{ required: true, message: 'Please enter carbs goal!' }]}
+              >
+                <InputNumber
+                  min={50}
+                  max={800}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                label="Daily Fat"
+                name="daily_fat"
+                rules={[{ required: true, message: 'Please enter fat goal!' }]}
+              >
+                <InputNumber
+                  min={20}
+                  max={200}
+                  style={{ width: '100%' }}
+                  addonAfter="g/day"
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <div style={{ textAlign: 'right', marginTop: '20px' }}>
+            <Space>
+              <Button onClick={() => setSettingsModalVisible(false)}>
+                Cancel
+              </Button>
+              <Button type="primary" htmlType="submit">
+                Save Settings
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      </Modal>
+
+      {/* Coach Check-in Modal */}
+      <Modal
+        title="Check in with Coach"
+        open={coachModalVisible}
+        onCancel={() => setCoachModalVisible(false)}
+        footer={[
+          <Button key="close" onClick={() => setCoachModalVisible(false)}>
+            Close
+          </Button>,
+          <Button key="copy" type="primary" icon={<CopyOutlined />} onClick={copyToClipboard}>
+            Copy Message
+          </Button>
+        ]}
+        width={600}
+      >
+        <div style={{ marginBottom: '16px' }}>
+          <Typography.Text type="secondary">
+            Daily summary message for your coach:
+          </Typography.Text>
+        </div>
+        <TextArea
+          value={coachMessage}
+          onChange={(e) => setCoachMessage(e.target.value)}
+          rows={6}
+          style={{ fontFamily: 'monospace', fontSize: '14px' }}
+          placeholder="Generating daily summary..."
+        />
+      </Modal>
     </Layout>
   );
 }
