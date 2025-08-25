@@ -20,7 +20,10 @@ import {
   InputNumber,
   Divider,
   Input,
-  Popover
+  Popover,
+  Alert,
+  List,
+  Tag
 } from 'antd';
 import {
   TrophyOutlined,
@@ -30,7 +33,11 @@ import {
   SettingOutlined,
   CalendarOutlined,
   MessageOutlined,
-  CopyOutlined
+  CopyOutlined,
+  SyncOutlined,
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+  InfoCircleOutlined
 } from '@ant-design/icons';
 import {
   LineChart,
@@ -71,6 +78,7 @@ interface WorkoutData {
 interface ActivityData {
   Date: string;
   TotalSteps: number;
+  Steps?: number;
   TotalDistance: number;
   TotalCalories: number;
   ActiveMinutes: number;
@@ -81,6 +89,7 @@ interface NutritionData {
   Calories: number;
   Protein: number;
   Carbs: number;
+  Carbohydrates: number;
   Fat: number;
 }
 
@@ -96,6 +105,7 @@ interface FitnessData {
     daily_protein: number;
     daily_carbs: number;
     daily_fat: number;
+    height?: number;
   };
   summary: {
     weight?: {
@@ -135,6 +145,12 @@ export default function Dashboard() {
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [coachModalVisible, setCoachModalVisible] = useState(false);
   const [coachMessage, setCoachMessage] = useState('');
+  const [updateLoading, setUpdateLoading] = useState(false);
+  const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [updateResult, setUpdateResult] = useState<any>(null);
+  const [days, setDays] = useState<number>(7);
+  const [dataInfo, setDataInfo] = useState<any[]>([]);
+  const [showDataInfo, setShowDataInfo] = useState(false);
   const [form] = Form.useForm();
 
   const fetchData = async (selectedPeriod: string, startDate?: string, endDate?: string) => {
@@ -170,7 +186,7 @@ export default function Dashboard() {
     setCustomDateRange(null);
   };
 
-  const handleDateRangeChange = (dates: [any, any] | null) => {
+  const handleDateRangeChange = (dates: any) => {
     if (dates && dates.length === 2) {
       setCustomDateRange([dates[0], dates[1]]);
       setUseCustomRange(true);
@@ -200,8 +216,9 @@ export default function Dashboard() {
       } else {
         fetchData(period);
       }
-    } catch (error) {
-      console.error('Error saving settings:', error);
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      console.error('Error saving settings:', errorMessage);
       message.error('Failed to save settings. Please try again.');
     }
   };
@@ -215,6 +232,7 @@ export default function Dashboard() {
       };
       form.setFieldsValue(formValues);
     }
+    setUpdateResult(null); // Clear any previous update results
     setSettingsModalVisible(true);
   };
 
@@ -230,7 +248,7 @@ export default function Dashboard() {
     const todayNutrition = data.nutrition_data?.find(n => n.Date === today);
     const todayWorkouts = data.workout_data?.filter(w => w.Date === today);
     
-    let lines = [];
+    const lines = [];
     lines.push(`📅 ${todayDisplay}`);
     
     // Weight line
@@ -278,6 +296,93 @@ export default function Dashboard() {
     }).catch(() => {
       message.error('Failed to copy message');
     });
+  };
+
+  const handleUpdateData = async () => {
+    setUpdateLoading(true);
+    setUpdateResult(null);
+
+    try {
+      const response = await axios.post('http://localhost:8000/update-data', {
+        source: selectedSource,
+        days: days,
+        options: selectedSource === 'fitindex' ? { auto: true } : {}
+      });
+
+      setUpdateResult({
+        success: response.data.success,
+        source: selectedSource,
+        message: response.data.message,
+        details: response.data.details,
+        timestamp: new Date().toISOString()
+      });
+
+      // Refresh dashboard data after successful update
+      if (response.data.success) {
+        if (useCustomRange && customDateRange) {
+          const startDate = customDateRange[0].format('YYYY-MM-DD');
+          const endDate = customDateRange[1].format('YYYY-MM-DD');
+          fetchData('custom', startDate, endDate);
+        } else {
+          fetchData(period);
+        }
+      }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorObj = error as { response?: { data?: { detail?: string; details?: string } }; message?: string };
+      setUpdateResult({
+        success: false,
+        source: selectedSource,
+        message: errorObj.response?.data?.detail || errorMessage || 'Update failed',
+        details: errorObj.response?.data?.details,
+        timestamp: new Date().toISOString()
+      });
+    } finally {
+      setUpdateLoading(false);
+    }
+  };
+
+  const dataSources = [
+    { value: 'all', label: '🔄 All Sources', description: 'Update all data sources simultaneously' },
+    { value: 'garmin', label: 'Garmin Connect', description: 'Activity data, steps, calories, heart rate' },
+    { value: 'myfitnesspal', label: 'MyFitnessPal', description: 'Nutrition data, calories, macros' },
+    { value: 'fitindex', label: 'FitIndex', description: 'Weight and body composition data' },
+    { value: 'fitnotes', label: 'FitNotes', description: 'Workout and exercise data' },
+  ];
+
+  const getSourceIcon = (source: string) => {
+    const icons = {
+      all: '🔄',
+      garmin: '⌚',
+      myfitnesspal: '🍎',
+      fitindex: '⚖️',
+      fitnotes: '💪'
+    };
+    return icons[source as keyof typeof icons] || '📊';
+  };
+
+  const handleGetDataInfo = async () => {
+    setUpdateLoading(true);
+    try {
+      const response = await axios.get('http://localhost:8000/data-info');
+      setDataInfo(response.data.data_sources);
+      setShowDataInfo(true);
+    } catch (error) {
+      console.error('Failed to get data info:', error);
+      message.error('Failed to get data status. Make sure the API server is running.');
+    } finally {
+      setUpdateLoading(false);
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status.toLowerCase()) {
+      case 'up to date': return 'green';
+      case 'needs update': return 'orange';
+      case 'error': return 'red';
+      case 'no data': return 'default';
+      default: return 'blue';
+    }
   };
 
   const interpolateValue = (prevValue: number, nextValue: number, steps: number, currentStep: number): number => {
@@ -807,6 +912,119 @@ export default function Dashboard() {
             </Col>
           </Row>
 
+          <Divider />
+
+          {/* Data Update Section */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <Typography.Title level={4} style={{ margin: 0 }}>Data Update</Typography.Title>
+            <Button 
+              icon={<InfoCircleOutlined />} 
+              onClick={handleGetDataInfo}
+              loading={updateLoading && showDataInfo}
+              size="small"
+            >
+              Check Data Status
+            </Button>
+          </div>
+
+          {selectedSource === 'all' && (
+            <Alert
+              message="Update All Sources"
+              description="This will update all data sources (Garmin, MyFitnessPal, FitIndex, and FitNotes) sequentially. This may take several minutes to complete."
+              type="info"
+              icon={<InfoCircleOutlined />}
+              style={{ marginBottom: '16px' }}
+              showIcon
+            />
+          )}
+
+          <Row gutter={[16, 16]}>
+            <Col span={12}>
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>Data Source:</label>
+                <Select
+                  value={selectedSource}
+                  onChange={setSelectedSource}
+                  style={{ width: '100%' }}
+                  placeholder="Select data source"
+                >
+                  {dataSources.map(source => (
+                    <Select.Option key={source.value} value={source.value}>
+                      <Space>
+                        <span>{getSourceIcon(source.value)}</span>
+                        <span>{source.label}</span>
+                      </Space>
+                    </Select.Option>
+                  ))}
+                </Select>
+                <Typography.Text type="secondary" style={{ fontSize: '12px', display: 'block', marginTop: 4 }}>
+                  {dataSources.find(s => s.value === selectedSource)?.description}
+                </Typography.Text>
+              </div>
+            </Col>
+            <Col span={12}>
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>Number of Days:</label>
+                <Select
+                  value={days}
+                  onChange={setDays}
+                  style={{ width: '100%' }}
+                >
+                  <Select.Option value={3}>3 days</Select.Option>
+                  <Select.Option value={7}>7 days</Select.Option>
+                  <Select.Option value={14}>14 days</Select.Option>
+                  <Select.Option value={30}>30 days</Select.Option>
+                  <Select.Option value={90}>90 days</Select.Option>
+                </Select>
+              </div>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col span={24}>
+              <Button
+                type="default"
+                icon={<SyncOutlined />}
+                onClick={handleUpdateData}
+                loading={updateLoading}
+                style={{ width: '100%', marginBottom: '16px' }}
+              >
+                {updateLoading 
+                  ? (selectedSource === 'all' ? 'Updating All Sources...' : 'Updating Data...') 
+                  : (selectedSource === 'all' ? 'Update All Sources' : 'Update Data')
+                }
+              </Button>
+            </Col>
+          </Row>
+
+          {/* Update Result */}
+          {updateResult && (
+            <Row gutter={[16, 16]}>
+              <Col span={24}>
+                <Alert
+                  message={`${updateResult.source.toUpperCase()} Update ${updateResult.success ? 'Successful' : 'Failed'}`}
+                  description={
+                    <Space direction="vertical" size="small">
+                      <Typography.Text>{updateResult.message}</Typography.Text>
+                      {updateResult.details && (
+                        <Typography.Text type="secondary" style={{ fontSize: '12px', fontFamily: 'monospace' }}>
+                          {updateResult.details}
+                        </Typography.Text>
+                      )}
+                      <Typography.Text type="secondary" style={{ fontSize: '12px' }}>
+                        {new Date(updateResult.timestamp).toLocaleString()}
+                      </Typography.Text>
+                    </Space>
+                  }
+                  type={updateResult.success ? 'success' : 'error'}
+                  icon={updateResult.success ? <CheckCircleOutlined /> : <ExclamationCircleOutlined />}
+                  showIcon
+                  style={{ marginBottom: '16px' }}
+                />
+              </Col>
+            </Row>
+          )}
+
           <div style={{ textAlign: 'right', marginTop: '20px' }}>
             <Space>
               <Button onClick={() => setSettingsModalVisible(false)}>
@@ -846,6 +1064,47 @@ export default function Dashboard() {
           rows={6}
           style={{ fontFamily: 'monospace', fontSize: '14px' }}
           placeholder="Generating daily summary..."
+        />
+      </Modal>
+
+      {/* Data Status Modal */}
+      <Modal
+        title="Data Status"
+        open={showDataInfo}
+        onCancel={() => setShowDataInfo(false)}
+        footer={[
+          <Button key="close" onClick={() => setShowDataInfo(false)}>
+            Close
+          </Button>
+        ]}
+        width={700}
+      >
+        <List
+          dataSource={dataInfo}
+          renderItem={(item) => (
+            <List.Item>
+              <List.Item.Meta
+                avatar={<span style={{ fontSize: '24px' }}>{getSourceIcon(item.source)}</span>}
+                title={
+                  <Space>
+                    <Typography.Text strong>{dataSources.find(s => s.value === item.source)?.label || item.source}</Typography.Text>
+                    <Tag color={getStatusColor(item.status)}>{item.status}</Tag>
+                  </Space>
+                }
+                description={
+                  <Space direction="vertical" size="small">
+                    <Typography.Text>Records: {item.record_count.toLocaleString()}</Typography.Text>
+                    <Typography.Text type="secondary">Last Update: {item.last_update}</Typography.Text>
+                    {item.details && (
+                      <Typography.Text type="secondary" style={{ fontSize: '12px' }}>
+                        {item.details}
+                      </Typography.Text>
+                    )}
+                  </Space>
+                }
+              />
+            </List.Item>
+          )}
         />
       </Modal>
     </Layout>

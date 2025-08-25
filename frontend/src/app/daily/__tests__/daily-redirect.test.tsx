@@ -3,8 +3,7 @@
  * Tests redirection to today's date
  */
 
-import { render, screen } from '@testing-library/react'
-import { useRouter } from 'next/navigation'
+import { render } from '@testing-library/react'
 import DailyDashboardRedirect from '../page'
 
 // Mock the useRouter hook
@@ -17,7 +16,6 @@ jest.mock('next/navigation', () => ({
 
 // Mock dayjs to return consistent date
 jest.mock('dayjs', () => {
-  const originalDayjs = jest.requireActual('dayjs')
   const mockDayjs = () => ({
     format: (format: string) => {
       switch (format) {

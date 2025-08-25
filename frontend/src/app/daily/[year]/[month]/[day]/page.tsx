@@ -24,7 +24,10 @@ import {
   InputNumber,
   Divider,
   Input,
-  Popover
+  Popover,
+  Alert,
+  List,
+  Select
 } from 'antd';
 import {
   TrophyOutlined,
@@ -37,7 +40,11 @@ import {
   RightOutlined,
   SettingOutlined,
   MessageOutlined,
-  CopyOutlined
+  CopyOutlined,
+  SyncOutlined,
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+  InfoCircleOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -46,7 +53,7 @@ import { useRouter } from 'next/navigation';
 
 const { Header, Content } = Layout;
 const { Title, Text } = Typography;
-const { Panel } = Collapse;
+// const { Panel } = Collapse;
 const { TextArea } = Input;
 
 interface WorkoutSet {
@@ -132,6 +139,7 @@ interface DailyData {
     daily_protein: number;
     daily_carbs: number;
     daily_fat: number;
+    height?: number;
   };
 }
 
@@ -153,6 +161,12 @@ export default function DailyDashboard({ params }: DailyPageProps) {
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
   const [coachModalVisible, setCoachModalVisible] = useState(false);
   const [coachMessage, setCoachMessage] = useState('');
+  const [updateLoading, setUpdateLoading] = useState(false);
+  const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [updateResult, setUpdateResult] = useState<any>(null);
+  const [days, setDays] = useState<number>(7);
+  const [dataInfo, setDataInfo] = useState<any[]>([]);
+  const [showDataInfo, setShowDataInfo] = useState(false);
   const [form] = Form.useForm();
 
   // Unwrap params Promise using React.use()
@@ -321,7 +335,7 @@ export default function DailyDashboard({ params }: DailyPageProps) {
     
     const dateDisplay = selectedDate.format('MMMM D, YYYY');
     
-    let lines = [];
+    const lines = [];
     lines.push(`📅 ${dateDisplay}`);
     
     // Weight line
@@ -490,29 +504,6 @@ export default function DailyDashboard({ params }: DailyPageProps) {
               <Title level={2} style={{ margin: 0, color: '#1890ff' }}>
                 {selectedDate.format('dddd, MMMM D, YYYY')}
               </Title>
-              <Space style={{ marginTop: '8px' }}>
-                <Button 
-                  icon={<LeftOutlined />} 
-                  onClick={goToPreviousDay}
-                  size="small"
-                >
-                  Previous Day
-                </Button>
-                <Button 
-                  icon={<RightOutlined />} 
-                  onClick={goToNextDay}
-                  size="small"
-                  iconPosition="end"
-                  disabled={!canGoToNextDay}
-                >
-                  Next Day
-                </Button>
-                {!isToday && (
-                  <Button onClick={goToToday} type="primary" size="small">
-                    Go to Today
-                  </Button>
-                )}
-              </Space>
             </Card>
 
             {/* Main Data Cards */}

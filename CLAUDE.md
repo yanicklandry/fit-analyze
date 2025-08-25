@@ -12,8 +12,15 @@ The codebase follows a data-centric modular structure:
 
 - `main.py`: Entry point for analysis and basic insights
 - `export_for_llm.py`: Creates unified CSV exports for LLM analysis
-- `update_data.py`: (Planned) Data collection and update workflows
+- `update_data.py`: Data collection and update workflows
 - `src/data_processor.py`: Core data processing with privacy protection
+
+### Frontend Architecture
+- `frontend/`: Next.js React application for data visualization and management
+- `frontend/src/app/page.tsx`: Main dashboard with comprehensive fitness tracking
+- `frontend/src/app/daily/`: Daily detailed view with workout and nutrition breakdowns
+- `frontend/src/app/settings/`: Standalone settings page (legacy)
+- **API Integration**: Real-time data updates via FastAPI backend (port 8000)
 
 ### Current Data Sources
 - **Weight/Body Composition**: FitIndex scale data (`data/FitIndex/Measurement Data.csv`)
@@ -111,6 +118,23 @@ cd frontend && npm run test:coverage
 
 # Run linting
 cd frontend && npm run lint
+
+# FRONTEND FEATURES
+# Comprehensive Settings Modal (accessible from main dashboard ⚙️ button)
+# - Personal Information: Height input
+# - Fitness Goals: Weekly workouts, daily calories/protein/carbs/fat targets
+# - Data Update: Integrated data source management with real-time updates
+#   - Source selection: All, Garmin, MyFitnessPal, FitIndex, FitNotes
+#   - Days range: 3, 7, 14, 30, 90 days
+#   - "Check Data Status" button for detailed source status
+#   - Real-time success/error feedback with timestamps
+# - Automatic dashboard refresh after successful updates
+
+# Daily View Features
+# - Calendar navigation with date selection
+# - Detailed workout breakdowns with sets/reps/weights
+# - Meal-by-meal nutrition tracking
+# - Coach check-in message generation for copy/paste sharing
 
 # Development environment
 pipenv shell

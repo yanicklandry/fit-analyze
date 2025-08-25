@@ -1,10 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Card, Button, Select, Typography, Space, Alert, Spin, Tag, List, Modal, Progress } from 'antd';
+import { Card, Button, Select, Typography, Space, Alert, Tag, List, Modal } from 'antd';
 import { SettingOutlined, SyncOutlined, CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined, ThunderboltOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import axios from 'axios';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 const { Title, Text } = Typography;
@@ -61,12 +60,13 @@ export default function SettingsPage() {
         details: response.data.details,
         timestamp: new Date().toISOString()
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const errorObj = error as { response?: { data?: { detail?: string; details?: string } }; message?: string };
       setUpdateResult({
         success: false,
         source: selectedSource,
-        message: error.response?.data?.detail || error.message || 'Update failed',
-        details: error.response?.data?.details,
+        message: errorObj.response?.data?.detail || errorObj.message || 'Update failed',
+        details: errorObj.response?.data?.details,
         timestamp: new Date().toISOString()
       });
     } finally {
