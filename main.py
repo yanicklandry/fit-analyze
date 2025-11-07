@@ -33,16 +33,9 @@ def main():
             'password': garmin_password
         }
         print("📱 Garmin Connect integration enabled (from .env)")
-    elif len(sys.argv) >= 3:
-        garmin_credentials = {
-            'username': sys.argv[1],
-            'password': sys.argv[2]
-        }
-        print("📱 Garmin Connect integration enabled (from command line)")
     else:
         print("ℹ️  To include Garmin data:")
-        print("    1. Create .env file with GARMIN_USERNAME and GARMIN_PASSWORD")
-        print("    2. Or run: python main.py <username> <password>")
+        print("    Create .env file with GARMIN_USERNAME and GARMIN_PASSWORD")
     
     # Initialize processor with privacy protection
     processor = PrivacyProtectedProcessor(garmin_credentials=garmin_credentials)
