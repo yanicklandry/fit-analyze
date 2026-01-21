@@ -393,10 +393,10 @@ export default function DailyDashboard({ params }: DailyPageProps) {
 
   // Auto-load workout details when workout data becomes available
   useEffect(() => {
-    if (data && data.workouts && !detailedWorkouts && !detailsLoading.workouts) {
+    if (data && data.workouts && data.workouts.total_exercises > 0 && !detailedWorkouts && !detailsLoading.workouts) {
       fetchDetailedWorkouts(data.date);
     }
-  }, [data?.workouts]);
+  }, [data, detailedWorkouts, detailsLoading.workouts]);
 
   if (loading) {
     return (
@@ -732,10 +732,14 @@ export default function DailyDashboard({ params }: DailyPageProps) {
             )}
 
             {/* Workout Exercise Details */}
-            {data.workouts && (
+            {data.workouts && data.workouts.total_exercises > 0 && (
               <Card title="Exercise Breakdown" style={{ marginBottom: '24px' }}>
                 {/* Quick Exercise Summary */}
-                {detailedWorkouts ? (
+                {detailsLoading.workouts ? (
+                  <div style={{ textAlign: 'center', padding: '20px' }}>
+                    <Spin tip="Loading exercise details..." />
+                  </div>
+                ) : detailedWorkouts && detailedWorkouts.workouts.length > 0 ? (
                   <div style={{ marginBottom: '16px' }}>
                     <Space direction="vertical" size="small" style={{ width: '100%' }}>
                       {detailedWorkouts.workouts.map((workout, index) => {
@@ -745,11 +749,11 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                         const repDisplay = minReps === maxReps ? `${workout.total_sets}x${minReps}` : `${workout.total_sets}x${minReps}-${maxReps}`;
                         const weights = workout.sets.map(set => set.weight).filter(w => w > 0);
                         const weightDisplay = weights.length > 0 ? ` @ ${Math.max(...weights)}kg` : '';
-                        
+
                         return (
-                          <div key={`summary-${workout.exercise}-${index}`} style={{ 
-                            padding: '8px 12px', 
-                            backgroundColor: '#fafafa', 
+                          <div key={`summary-${workout.exercise}-${index}`} style={{
+                            padding: '8px 12px',
+                            backgroundColor: '#fafafa',
                             borderRadius: '4px',
                             fontSize: '14px'
                           }}>
@@ -758,6 +762,10 @@ export default function DailyDashboard({ params }: DailyPageProps) {
                         );
                       })}
                     </Space>
+                  </div>
+                ) : detailedWorkouts ? (
+                  <div style={{ textAlign: 'center', color: '#999', marginBottom: '16px', fontSize: '14px' }}>
+                    No detailed exercise data found for this date
                   </div>
                 ) : (
                   <div style={{ textAlign: 'center', color: '#999', marginBottom: '16px', fontSize: '14px' }}>

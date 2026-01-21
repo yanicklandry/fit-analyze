@@ -117,16 +117,95 @@ def create_unified_daily_summary(analyzer: FitnessAnalyzer, days_back: int = 90)
     
     return summary_df
 
+def get_workout_details_for_date(target_date: str = None) -> str:
+    """Get detailed breakdown of workout for a specific date (or last workout if no date given)"""
+    import glob
+
+    # Get raw FitNotes data for detailed exercise info
+    fitnotes_files = glob.glob("data/FitNotes/FitNotes_Export_*.csv")
+    if not fitnotes_files:
+        return "No FitNotes export files found"
+
+    latest_file = max(fitnotes_files)
+    raw_data = pd.read_csv(latest_file, on_bad_lines='skip')
+    raw_data['Date'] = pd.to_datetime(raw_data['Date'])
+
+    # Determine the workout date
+    if target_date:
+        try:
+            workout_date = pd.to_datetime(target_date)
+            workout_data = raw_data[raw_data['Date'].dt.date == workout_date.date()].copy()
+            if workout_data.empty:
+                # Find nearest workout date
+                all_dates = raw_data['Date'].dt.date.unique()
+                nearest = min(all_dates, key=lambda d: abs((pd.to_datetime(d) - workout_date).days))
+                return f"No workout found for {target_date}. Nearest workout was on {nearest}."
+        except ValueError:
+            return f"Invalid date format: {target_date}. Use YYYY-MM-DD format."
+    else:
+        # Get the most recent workout date
+        workout_date = raw_data['Date'].max()
+        workout_data = raw_data[raw_data['Date'] == workout_date].copy()
+
+    if workout_data.empty:
+        return "No workout data available"
+
+    # Format the workout details
+    date_str = workout_date.strftime('%Y-%m-%d') if isinstance(workout_date, pd.Timestamp) else str(workout_date)[:10]
+    day_name = pd.to_datetime(date_str).strftime('%A')
+    lines = [f"Workout: {date_str} ({day_name})"]
+    lines.append("=" * 50)
+
+    # Group by exercise (maintain order from file)
+    exercise_order = workout_data['Exercise'].unique()
+
+    for exercise in exercise_order:
+        exercise_sets = workout_data[workout_data['Exercise'] == exercise]
+        category = exercise_sets['Category'].iloc[0]
+        sets_info = []
+        for _, row in exercise_sets.iterrows():
+            weight = row['Weight'] if pd.notna(row['Weight']) else 0
+            reps = int(row['Reps']) if pd.notna(row['Reps']) else 0
+            if reps == 0:
+                continue  # Skip sets with no reps data
+            if weight > 0:
+                sets_info.append(f"{weight}kg x {reps}")
+            else:
+                sets_info.append(f"{reps} reps")
+        if sets_info:
+            lines.append(f"{exercise} ({category})")
+            lines.append(f"  Sets: {', '.join(sets_info)}")
+
+    # Summary stats
+    total_sets = len(workout_data)
+    total_reps = workout_data['Reps'].sum()
+    total_volume = (workout_data['Weight'] * workout_data['Reps']).sum()
+    categories = workout_data['Category'].unique()
+
+    lines.append("=" * 50)
+    lines.append(f"Summary: {total_sets} sets, {int(total_reps)} reps, {total_volume:.0f}kg volume")
+    lines.append(f"Muscle groups: {', '.join(categories)}")
+
+    return "\n".join(lines)
+
+
+def get_last_workout_details(analyzer: FitnessAnalyzer) -> str:
+    """Get detailed breakdown of the last workout session (wrapper for backwards compatibility)"""
+    if analyzer.workout_data.empty:
+        return "No workout data available"
+    return get_workout_details_for_date(None)
+
+
 def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", days_back: int = 90):
     """Export fitness data in LLM-friendly format"""
-    
+
     print(f"📊 Exporting last {days_back} days of fitness data for LLM analysis...")
-    
+
     # Check for Garmin credentials
     garmin_credentials = None
     garmin_username = os.getenv('GARMIN_USERNAME')
     garmin_password = os.getenv('GARMIN_PASSWORD')
-    
+
     if garmin_username and garmin_password:
         garmin_credentials = {
             'username': garmin_username,
@@ -135,7 +214,7 @@ def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", d
         print("📱 Garmin Connect integration enabled")
     else:
         print("⚠️  No Garmin credentials found in .env file")
-    
+
     # Load data
     processor = PrivacyProtectedProcessor("data", garmin_credentials)
     analyzer = FitnessAnalyzer(processor)
@@ -180,14 +259,31 @@ def export_for_llm_analysis(output_file: str = "out/fitness_data_for_llm.csv", d
     # Show sample data
     print(f"\n📋 Sample data (last 5 days):")
     print(summary_df.tail().to_string(index=False))
-    
+
+    # Show last workout details
+    last_workout_text = get_last_workout_details(analyzer)
+    print(f"\n🏋️ Last Workout Details:")
+    print(last_workout_text)
+
+    # Save last workout to separate file
+    last_workout_file = output_file.replace('.csv', '_last_workout.txt')
+    with open(last_workout_file, 'w') as f:
+        f.write(last_workout_text)
+    print(f"\n💾 Last workout saved to {last_workout_file}")
+
     return summary_df
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Export fitness data for LLM analysis")
     parser.add_argument("--output", "-o", default="out/fitness_data_for_llm.csv", help="Output CSV file")
     parser.add_argument("--days", "-d", type=int, default=90, help="Number of days to export")
-    
+    parser.add_argument("--workout-date", "-w", type=str, help="Show workout details for a specific date (YYYY-MM-DD)")
+
     args = parser.parse_args()
-    
-    export_for_llm_analysis(args.output, args.days)
+
+    # If workout-date is specified, just show that workout and exit
+    if args.workout_date:
+        print(f"\n🏋️ Workout Details for {args.workout_date}:")
+        print(get_workout_details_for_date(args.workout_date))
+    else:
+        export_for_llm_analysis(args.output, args.days)
