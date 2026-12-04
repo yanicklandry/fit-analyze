@@ -22,6 +22,7 @@ fastapi = "*"
 uvicorn = "*"
 dropbox = "*"
 pyasn1 = ">=0.6.5"
+urllib3 = ">=2.8.0"
 
 [dev-packages]
 pytest = "*"
