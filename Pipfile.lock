@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "9b3dcc249aa16be904fdc4ec67bd8cc11e25f2baf7da252067b1638ee63019e0"
+            "sha256": "39eff69c9be6ba7c365faf58266f9d65bee3649afdd99cc056704dc96dc84673"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -1097,18 +1097,18 @@
         },
         "protobuf": {
             "hashes": [
-                "sha256:15eba1b86f193a407607112ceb9ea0ba9569aed24f93333fe9a497cf2fda37d3",
-                "sha256:501fe6372fd1c8ea2a30b4d9be8f87955a64d6be9c88a973996cef5ef6f0abf1",
-                "sha256:75a2aab2bd1aeb1f5dc7c5f33bcb11d82ea8c055c9becbb41c26a8c43fd7092c",
-                "sha256:7db8ed09024f115ac877a1427557b838705359f047b2ff2f2b2364892d19dacb",
-                "sha256:84f9e3c1ff6fb0308dbacb0950d8aa90694b0d0ee68e75719cb044b7078fe741",
-                "sha256:a81439049127067fc49ec1d36e25c6ee1d1a2b7be930675f919258d03c04e7d2",
-                "sha256:a8bdbb2f009cfc22a36d031f22a625a38b615b5e19e558a7b756b3279723e68e",
-                "sha256:ba377e5b67b908c8f3072a57b63e2c6a4cbd18aea4ed98d2584350dbf46f2783",
-                "sha256:d52691e5bee6c860fff9a1c86ad26a13afbeb4b168cd4445c922b7e2cf85aaf0"
+                "sha256:497d0463ff3316681da6c0b9e8d06cb465d61abce00b613ab42226175644d1bb",
+                "sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2",
+                "sha256:912c1221170e16c08d1f086762f563dd61ff83c18b5fa6652952dfaded66f728",
+                "sha256:a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
+                "sha256:bdb3a345d48db958e6ce1f18e508beb0cc981d64f24088427549c866cd039f1e",
+                "sha256:cbc70b17ee27e28894c7fee8bb04be1abead49e936bc70eb60052531eee2079e",
+                "sha256:e11e1f0180583a2af89db6a2ecd9e8dc40aa6d2988ca175bfd0e6d12ea72d74e",
+                "sha256:f4fee11ec330d238b34a05c9b675f693c20415d1c5bd7d5320cc2f8a798eb9cf"
             ],
-            "markers": "python_version >= '3.9'",
-            "version": "==6.32.0"
+            "index": "pypi",
+            "markers": "python_version >= '3.10'",
+            "version": "==7.36.2"
         },
         "pyasn1": {
             "hashes": [
